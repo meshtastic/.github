@@ -1,0 +1,37 @@
+name: Kotlin Toolchain test
+description: >-
+  Runs ./kotlin test in the Toolchain's teamcity format, prints a readable log, annotates each failed test and writes
+  a summary of every platform's results to the job summary. Fails when the tests fail.
+
+inputs:
+  args:
+    description: >-
+      Arguments for ./kotlin test, such as -m mylib -p jvm -p linuxX64. They pass through the shell, so quoting and
+      $(...) work as in a run step.
+    default: ""
+  working-directory:
+    description: Directory holding the ./kotlin wrapper, relative to the workspace.
+    default: .
+  title:
+    description: Heading for this run in the job summary.
+    default: Tests
+
+runs:
+  using: composite
+  steps:
+    - name: Run the tests
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ARGS: ${{ inputs.args }}
+        TITLE: ${{ inputs.title }}
+        SUMMARIZE: ${{ github.action_path }}/summarize.py
+      run: |
+        set +e
+        kotlin=./kotlin
+        if [ "$RUNNER_OS" = Windows ]; then kotlin=./kotlin.bat; fi
+        python=python3
+        command -v python3 >/dev/null || python=python
+        # The last line tells the summary the exit status: a crash or a compile error fails without failing a test.
+        (eval "$kotlin test $ARGS --format=teamcity"; s=$?; echo "##kotlin-test-exit $s"; exit $s) 2>&1 | "$python" "$SUMMARIZE"
+        exit "${PIPESTATUS[0]}"
