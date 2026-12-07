@@ -29,8 +29,12 @@ runs:
       run: |
         set +e
         kotlin=./kotlin
-        # kotlin.bat must find Windows' own tar: Git Bash's GNU tar reads C:\... as a remote host.
-        if [ "$RUNNER_OS" = Windows ]; then kotlin='PATH="$(cygpath -u "$SYSTEMROOT")/System32:$PATH" ./kotlin.bat'; fi
+        # kotlin.bat and the launcher it runs under busybox must not see Git Bash's tools, as under `shell: cmd`:
+        # its GNU tar reads C:\... as a remote host, and its Perl shasum fails under busybox, whose own sha256sum works.
+        if [ "$RUNNER_OS" = Windows ]; then
+          winpath=$(printf '%s' "$PATH" | tr ':' '\n' | grep -viE '^(/usr/bin|/bin|/usr/local/bin|/mingw64/bin)$|/git/(usr|mingw64)/bin$' | paste -sd: -)
+          kotlin='PATH="$winpath" ./kotlin.bat'
+        fi
         python=python3
         command -v python3 >/dev/null || python=python
         # The last line tells the summary the exit status: a crash or a compile error fails without failing a test.
