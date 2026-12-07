@@ -33,8 +33,14 @@ def command(text):
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
+def prop(text):
+    # A property value also ends at a comma, and a colon would split it.
+    return command(text).replace(":", "%3A").replace(",", "%2C")
+
+
 def main():
     finished = failed = ignored = 0
+    skipped = set()
     exit_status = None
     failures = []
     for raw in sys.stdin:
@@ -50,16 +56,21 @@ def main():
         attrs = {k: unescape(v) for k, v in ATTR.findall(match.group(2))}
         name = attrs.get("name", "?")
         if kind == "testFinished":
-            finished += 1
+            # A skipped test also finishes: count it once, as skipped.
+            if name in skipped:
+                skipped.discard(name)
+            else:
+                finished += 1
         elif kind == "testIgnored":
             ignored += 1
+            skipped.add(name)
         elif kind == "testFailed":
             failed += 1
             message = attrs.get("message", "").strip()
             failures.append((name, message, attrs.get("details", "").strip()))
             print(f"FAILED {name}: {message.splitlines()[0] if message else ''}", flush=True)
-            print(f"::error title={command('Test failed: ' + name)}::{command(message or name)}", flush=True)
-        elif kind == "testStdErr" and attrs.get("out"):
+            print(f"::error title={prop('Test failed: ' + name)}::{command(message or name)}", flush=True)
+        elif kind in ("testStdOut", "testStdErr") and attrs.get("out"):
             print(attrs["out"].rstrip(), flush=True)
 
     passed = finished - failed
