@@ -29,7 +29,8 @@ runs:
       run: |
         set +e
         kotlin=./kotlin
-        if [ "$RUNNER_OS" = Windows ]; then kotlin=./kotlin.bat; fi
+        # kotlin.bat must find Windows' own tar: Git Bash's GNU tar reads C:\... as a remote host.
+        if [ "$RUNNER_OS" = Windows ]; then kotlin='PATH="$(cygpath -u "$SYSTEMROOT")/System32:$PATH" ./kotlin.bat'; fi
         python=python3
         command -v python3 >/dev/null || python=python
         # The last line tells the summary the exit status: a crash or a compile error fails without failing a test.
