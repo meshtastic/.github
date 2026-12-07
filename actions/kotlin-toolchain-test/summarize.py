@@ -39,6 +39,9 @@ def prop(text):
 
 
 def main():
+    # Windows runners default to cp1252, which cannot print every character a test writes.
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     finished = failed = ignored = 0
     skipped = set()
     exit_status = None
