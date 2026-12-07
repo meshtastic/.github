@@ -1,0 +1,54 @@
+name: Kotlin Toolchain setup
+description: >-
+  Points the Kotlin Toolchain's caches at one directory and restores them with ~/.konan, where Kotlin/Native
+  downloads LLVM and the sysroot. The ./kotlin wrapper provisions the Toolchain and its JDK itself, so no
+  setup-java step is needed.
+
+inputs:
+  working-directory:
+    description: Directory holding the ./kotlin wrapper and project.yaml, relative to the workspace.
+    default: .
+  cache:
+    description: Restore and save the caches. Set to false where a cache must not be read, such as a release job.
+    default: "true"
+
+outputs:
+  cache-hit:
+    description: Whether the exact cache key was restored.
+    value: ${{ steps.cache.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Point the caches at one directory
+      id: env
+      shell: bash
+      env:
+        DIR: ${{ inputs.working-directory }}
+      run: |
+        # The Toolchain needs a native absolute path; on Windows, Git Bash's $HOME is /c/Users/....
+        home=$HOME
+        if [ "$RUNNER_OS" = Windows ]; then home=$(cygpath -m "$HOME"); fi
+        {
+          echo "KOTLIN_CLI_BOOTSTRAP_CACHE_DIR=$home/kotlin-cache/cli"
+          echo "KOTLIN_SHARED_CACHE_DIR=$home/kotlin-cache/shared"
+          echo "KOTLIN_CLI_NO_WELCOME_BANNER=1"
+        } >> "$GITHUB_ENV"
+        sha=sha256sum; command -v sha256sum >/dev/null || sha='shasum -a 256'
+        # Keyed on the wrapper and every build file that changes what the Toolchain downloads.
+        hash=$(git -C "$DIR" ls-files \
+          | grep -E '(^|/)(kotlin|project\.yaml|module\.yaml|[^/]*\.module-template\.yaml|libs\.versions\.toml|plugin\.yaml)$' \
+          | sort | tr '\n' '\0' | (cd "$DIR" && xargs -0 cat) | $sha | cut -c1-16)
+        echo "key=kotlin-$RUNNER_OS-$RUNNER_ARCH-$hash" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the Kotlin Toolchain, Kotlin/Native and dependencies
+      id: cache
+      if: inputs.cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/kotlin-cache
+          ~/.konan
+        key: ${{ steps.env.outputs.key }}
+        restore-keys: |
+          kotlin-${{ runner.os }}-${{ runner.arch }}-
