@@ -11,6 +11,11 @@ inputs:
   cache:
     description: Restore and save the caches. Set to false where a cache must not be read, such as a release job.
     default: "true"
+  key-suffix:
+    description: >-
+      Added to the cache key. Jobs that download different things, such as a JVM-only job beside one that links
+      Kotlin/Native, each pass their own so neither saves a cache that lacks what the other needs.
+    default: ""
 
 outputs:
   cache-hit:
@@ -25,6 +30,7 @@ runs:
       shell: bash
       env:
         DIR: ${{ inputs.working-directory }}
+        SUFFIX: ${{ inputs.key-suffix }}
       run: |
         # The Toolchain needs a native absolute path; on Windows, Git Bash's $HOME is /c/Users/....
         home=$HOME
@@ -39,7 +45,8 @@ runs:
         hash=$(git -C "$DIR" ls-files \
           | grep -E '(^|/)(kotlin|project\.yaml|module\.yaml|[^/]*\.module-template\.yaml|libs\.versions\.toml|plugin\.yaml)$' \
           | sort | tr '\n' '\0' | (cd "$DIR" && xargs -0 cat) | $sha | cut -c1-16)
-        echo "key=kotlin-$RUNNER_OS-$RUNNER_ARCH-$hash" >> "$GITHUB_OUTPUT"
+        echo "prefix=kotlin-$RUNNER_OS-$RUNNER_ARCH-${SUFFIX:+$SUFFIX-}" >> "$GITHUB_OUTPUT"
+        echo "key=kotlin-$RUNNER_OS-$RUNNER_ARCH-${SUFFIX:+$SUFFIX-}$hash" >> "$GITHUB_OUTPUT"
 
     - name: Restore the Kotlin Toolchain, Kotlin/Native and dependencies
       id: cache
@@ -51,4 +58,4 @@ runs:
           ~/.konan
         key: ${{ steps.env.outputs.key }}
         restore-keys: |
-          kotlin-${{ runner.os }}-${{ runner.arch }}-
+          ${{ steps.env.outputs.prefix }}
