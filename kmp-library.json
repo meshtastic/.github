@@ -13,7 +13,7 @@
       "customType": "regex",
       "description": "Kotlin in settings.kotlin.version of a Kotlin Toolchain module.yaml or module template, which no built-in manager reads. It joins the kotlin-toolchain hold below with the catalog's Kotlin entries.",
       "managerFilePatterns": ["/(^|/)module\\.yaml$/", "/(^|/)[^/]*\\.module-template\\.yaml$/"],
-      "matchStrings": ["kotlin:[ \\t]*\\n(?:[ \\t]*#.*\\n)*[ \\t]*version:[ \\t]*(?<currentValue>\\S+)"],
+      "matchStrings": ["kotlin:[ \\t]*\\r?\\n(?:[ \\t]*#.*\\r?\\n)*[ \\t]*version:[ \\t]*(?<currentValue>[^\\s#]+)"],
       "depNameTemplate": "org.jetbrains.kotlin:kotlin-stdlib",
       "datasourceTemplate": "maven"
     }
