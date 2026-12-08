@@ -1,0 +1,108 @@
+name: Kotlin Toolchain setup
+description: >-
+  Points the Kotlin Toolchain's caches at one directory and restores them, and ~/.konan where Kotlin/Native
+  downloads LLVM and the sysroot, as two caches. The ./kotlin wrapper provisions the Toolchain and its JDK itself,
+  so no setup-java step is needed.
+
+inputs:
+  working-directory:
+    description: Directory holding the ./kotlin wrapper and project.yaml, relative to the workspace.
+    default: .
+  cache:
+    description: Restore the caches. Set to false where no cache may be read, such as a release job.
+    default: "true"
+  konan:
+    description: >-
+      Also cache ~/.konan. Set to false in a job that builds no Kotlin/Native target, so it never saves a
+      Kotlin/Native cache that lacks what the native jobs need.
+    default: "true"
+  save:
+    description: >-
+      Save the caches at the end of the job. auto saves on push, schedule and workflow_dispatch, so a pull request
+      or merge queue run restores the default branch's caches but never writes its own.
+    default: auto
+  key-suffix:
+    description: Added to every cache key; change it to drop the existing caches.
+    default: ""
+
+outputs:
+  cache-hit:
+    description: Whether the Toolchain cache restored its exact key.
+    value: ${{ steps.cache.outputs.cache-hit || steps.restore.outputs.cache-hit }}
+  konan-cache-hit:
+    description: Whether the Kotlin/Native cache restored its exact key.
+    value: ${{ steps.konan-cache.outputs.cache-hit || steps.konan-restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Point the caches at one directory
+      id: env
+      shell: bash
+      env:
+        DIR: ${{ inputs.working-directory }}
+        SUFFIX: ${{ inputs.key-suffix }}
+        SAVE: ${{ inputs.save }}
+      run: |
+        # The Toolchain needs a native absolute path; on Windows, Git Bash's $HOME is /c/Users/....
+        home=$HOME
+        if [ "$RUNNER_OS" = Windows ]; then home=$(cygpath -m "$HOME"); fi
+        {
+          echo "KOTLIN_CLI_BOOTSTRAP_CACHE_DIR=$home/kotlin-cache/cli"
+          echo "KOTLIN_SHARED_CACHE_DIR=$home/kotlin-cache/shared"
+          echo "KOTLIN_CLI_NO_WELCOME_BANNER=1"
+        } >> "$GITHUB_ENV"
+        case "$SAVE" in
+          true | false) save=$SAVE ;;
+          auto) case "$GITHUB_EVENT_NAME" in push | schedule | workflow_dispatch) save=true ;; *) save=false ;; esac ;;
+          *) echo "::error::save must be auto, true or false, not '$SAVE'"; exit 1 ;;
+        esac
+        sha=sha256sum; command -v sha256sum >/dev/null || sha='shasum -a 256'
+        # Keyed on the wrapper and every build file that changes what the Toolchain downloads.
+        hash=$(git -C "$DIR" ls-files \
+          | grep -E '(^|/)(kotlin|project\.yaml|module\.yaml|[^/]*\.module-template\.yaml|libs\.versions\.toml|plugin\.yaml)$' \
+          | sort | tr '\n' '\0' | (cd "$DIR" && xargs -0 cat) | $sha | cut -c1-16)
+        prefix="$RUNNER_OS-$RUNNER_ARCH-${SUFFIX:+$SUFFIX-}"
+        {
+          echo "save=$save"
+          echo "prefix=kotlin-$prefix"
+          echo "key=kotlin-$prefix$hash"
+          echo "konan-prefix=konan-$prefix"
+          echo "konan-key=konan-$prefix$hash"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore and save the Kotlin Toolchain and dependencies
+      id: cache
+      if: inputs.cache == 'true' && steps.env.outputs.save == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/kotlin-cache
+        key: ${{ steps.env.outputs.key }}
+        restore-keys: ${{ steps.env.outputs.prefix }}
+
+    - name: Restore the Kotlin Toolchain and dependencies
+      id: restore
+      if: inputs.cache == 'true' && steps.env.outputs.save != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/kotlin-cache
+        key: ${{ steps.env.outputs.key }}
+        restore-keys: ${{ steps.env.outputs.prefix }}
+
+    - name: Restore and save Kotlin/Native
+      id: konan-cache
+      if: inputs.cache == 'true' && inputs.konan == 'true' && steps.env.outputs.save == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.konan
+        key: ${{ steps.env.outputs.konan-key }}
+        restore-keys: ${{ steps.env.outputs.konan-prefix }}
+
+    - name: Restore Kotlin/Native
+      id: konan-restore
+      if: inputs.cache == 'true' && inputs.konan == 'true' && steps.env.outputs.save != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.konan
+        key: ${{ steps.env.outputs.konan-key }}
+        restore-keys: ${{ steps.env.outputs.konan-prefix }}
