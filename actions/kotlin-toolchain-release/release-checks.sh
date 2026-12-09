@@ -256,7 +256,7 @@ publish_deployments() {
     state="$(deployment_state "$id")" || die "cannot read deployment $id; nothing was published"
     case "$state" in
       VALIDATED) todo+=("$id") ;;
-      PUBLISHING | PUBLISHED) echo "deployment $id is already $state" ;;
+      PUBLISHING | PUBLISHED) echo "deployment $id is already $state"; sent+=("$id") ;;
       *) die "deployment $id is $state, not VALIDATED; this step published nothing" ;;
     esac
   done
@@ -275,7 +275,7 @@ publish_deployments() {
         PUBLISHING | PUBLISHED) ;;
         VALIDATED)
           [ ${#sent[@]} -eq 0 ] && die "the Portal refused to publish deployment $id: ${out%$'\n'*}; nothing was published"
-          die "deployment(s) ${sent[*]} are publishing but $id was refused (${out%$'\n'*}): publish ${todo[*]:${#sent[@]}} in the Central Portal, never drop them" ;;
+          die "deployment(s) ${sent[*]} are publishing but $id was refused (${out%$'\n'*}): publish the rest of ${todo[*]} in the Central Portal, never drop them" ;;
         *) die "cannot tell whether deployment $id was published (state $state): check ${todo[*]} at https://central.sonatype.com/publishing/deployments and drop nothing" ;;
       esac
     fi
