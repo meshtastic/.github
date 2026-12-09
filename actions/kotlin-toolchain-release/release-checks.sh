@@ -81,9 +81,12 @@ green_ci() {
     [ -z "$app" ] || filter+=(-f app_id="$app")
     while :; do
       # check_name filters server-side; the unfiltered list is paginated and can hide the run.
-      # A re-run adds a run under the same name, so the newest one decides.
+      # Any passing run decides: the merge queue's run passes on the commit it fast-forwards main to, and the
+      # push run on that commit can still be cancelled by the next merge. Otherwise the newest run decides.
       if ! conclusion="$(gh api -X GET "repos/$repo/commits/$sha/check-runs" "${filter[@]}" \
-        --jq '.check_runs | sort_by(.started_at) | last | if . == null then "" else (.conclusion // "pending") end')"; then
+        --jq '.check_runs | sort_by(.started_at) |
+          (map(select(.conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral")) | last) // last |
+          if . == null then "" else (.conclusion // "pending") end')"; then
         echo "::warning::check-runs query failed for '$check'; retrying"
         conclusion="pending"
       fi
