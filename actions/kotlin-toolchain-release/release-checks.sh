@@ -11,23 +11,24 @@
 #   release-checks.sh wasm-ids <version> <artifactId>...
 #       Fail unless $MAVEN_LOCAL stages each <artifactId> (the -wasm-js and -wasm-wasi ids consumers resolve) for
 #       <version>. Toolchains before 0.15.0 stage -wasmjs and -wasmwasi instead.
-#   release-checks.sh bundle <version> <zip>
-#       Fail unless the Central bundle <zip> holds exactly the files $MAVEN_LOCAL stages for <version>, byte for byte,
-#       apart from signatures and checksums. What is attested from Maven Local is then what Central receives.
-#   release-checks.sh bundle-digest <zip>
-#       Print the SHA-256 of every file in <zip> apart from signatures and checksums. Every publish re-signs, so this
-#       is what stays equal between the checked bundle and the one uploaded.
+#   release-checks.sh bundle <version> <zip>...
+#       Fail unless the Central bundles, one per published module, together hold exactly the files $MAVEN_LOCAL stages
+#       for <version>, byte for byte, apart from signatures and checksums. What is attested from Maven Local is then
+#       what Central receives.
+#   release-checks.sh bundle-digest <zip>...
+#       Print the SHA-256 of every file in the bundles apart from signatures and checksums. Every publish re-signs, so
+#       this is what stays equal between the checked bundles and the ones uploaded.
 #   release-checks.sh uploaded <version> <jvm artifactId> [--repo1-only]
 #       Print true if this version was uploaded: its GitHub Release exists (made only after an upload, so it marks
 #       one still waiting in the Portal under publishingMode manual), or repo1 serves the artifact's POM. Print false
 #       on a 404 from repo1 and fail on anything else. --repo1-only skips the Release, for a repo that makes its
 #       Release before uploading.
-#   release-checks.sh rehearse <zip> <signing key file> [<publish args>...]
+#   release-checks.sh rehearse <signing key file> <zip>...
 #       Run ./kotlin publish mavenCentral against a local stand-in Portal, signed with the given throwaway key, and
-#       fail unless it received exactly one upload equal to <zip> and the log names that deployment as
-#       deployment-id reads it. Run it in the directory holding ./kotlin.
+#       fail unless it received one upload per bundle, each equal to one of them, and the log names exactly the
+#       deployments it made. Run it in the directory holding ./kotlin.
 #   release-checks.sh deployment-id <publish log>
-#       Print the deployment id ./kotlin publish mavenCentral logged, or nothing.
+#       Print each deployment id ./kotlin publish mavenCentral logged, one per line.
 #
 # MAVEN_LOCAL defaults to ~/.m2/repository and MAVEN_GROUP_PATH to org/meshtastic.
 set -euo pipefail
@@ -40,7 +41,7 @@ die() {
 }
 
 usage() {
-  sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -142,36 +143,43 @@ unsigned() {
   grep -Ev '\.(asc|md5|sha1|sha256|sha512)$' || true
 }
 
+# Unzip every bundle into one directory; a file in two bundles is an error, since each module uploads its own.
 unzipped() {
-  local dir
+  local dir zip path
   dir="$(mktemp -d)"
-  unzip -q "$1" -d "$dir" || die "cannot unzip $1"
+  for zip in "$@"; do
+    [ -f "$zip" ] || die "no Central bundle at '$zip'"
+    while IFS= read -r path; do
+      [ ! -e "$dir/$path" ] || die "$path is in more than one Central bundle"
+    done < <(unzip -Z1 "$zip" | grep -v '/$')
+    unzip -q "$zip" -d "$dir" || die "cannot unzip $zip"
+  done
   echo "$dir"
 }
 
 bundle() {
-  local version="$1" zip="${2:-}"
-  [ -f "$zip" ] || die "no Central bundle at '$zip'"
+  local version="$1"
+  shift
+  [ $# -gt 0 ] || die "bundle needs at least one Central bundle"
   local root group dir bundled staged path
   root="$(maven_local)"
   group="$(group_path)"
-  dir="$(unzipped "$zip")"
+  dir="$(unzipped "$@")"
   bundled="$(cd "$dir" && find . -type f | sed 's|^\./||' | unsigned | sort)"
   staged="$( (cd "$root" && find "$group" -path "*/$version/*" -type f 2>/dev/null) | unsigned |
     grep -v '/_remote\.repositories$' | sort)"
-  [ -n "$bundled" ] || die "the Central bundle holds no artifacts"
+  [ -n "$bundled" ] || die "the Central bundles hold no artifacts"
   [ "$bundled" = "$staged" ] ||
-    die "the Central bundle and Maven Local stage different files for $version (< staged, > bundled):"$'\n'"$(diff <(echo "$staged") <(echo "$bundled") || true)"
+    die "the Central bundles and Maven Local stage different files for $version (< staged, > bundled):"$'\n'"$(diff <(echo "$staged") <(echo "$bundled") || true)"
   while IFS= read -r path; do
-    cmp -s "$dir/$path" "$root/$path" || die "$path differs between the Central bundle and Maven Local"
+    cmp -s "$dir/$path" "$root/$path" || die "$path differs between the Central bundles and Maven Local"
   done <<<"$bundled"
-  echo "ok   the Central bundle holds the $(echo "$bundled" | wc -l | tr -d ' ') files staged for $version, byte for byte"
+  echo "ok   $# Central bundle(s) hold the $(echo "$bundled" | wc -l | tr -d ' ') files staged for $version, byte for byte"
 }
 
 bundle_digest() {
-  local zip="$1" dir
-  [ -f "$zip" ] || die "no Central bundle at '$zip'"
-  dir="$(unzipped "$zip")"
+  local dir
+  dir="$(unzipped "$@")"
   (cd "$dir" && find . -type f | sed 's|^\./||' | unsigned | sort | while IFS= read -r path; do
     printf '%s  %s\n' "$(shasum -a 256 <"$path" | cut -d' ' -f1)" "$path"
   done)
@@ -200,11 +208,11 @@ uploaded() {
 }
 
 rehearse() {
-  local zip="$1" key="$2"
-  shift 2
-  [ -f "$zip" ] || die "no Central bundle at '$zip'"
+  local key="$1"
+  shift
   [ -f "$key" ] || die "no signing key at '$key'"
-  local portal uploads log logged status
+  [ $# -gt 0 ] || die "rehearse needs at least one Central bundle"
+  local portal uploads log logged made status zip upload matched
   portal="$(mktemp -d)"
   log="$portal/publish.log"
   # Its own output goes to a file, so it never holds the caller's pipe open.
@@ -215,23 +223,30 @@ rehearse() {
   [ -s "$portal/port" ] || die "the stand-in Portal did not start"
   KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_API_URL="http://127.0.0.1:$(cat "$portal/port")/api/v1" \
     KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_USERNAME=dry-run KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_PASSWORD=dry-run \
-    KOTLIN_TOOLCHAIN_SIGNING_KEY="$(cat "$key")" ./kotlin publish mavenCentral "$@" 2>&1 | tee "$log"
+    KOTLIN_TOOLCHAIN_SIGNING_KEY="$(cat "$key")" ./kotlin publish mavenCentral 2>&1 | tee "$log"
   status="${PIPESTATUS[0]}"
   kill "$portal_pid" 2>/dev/null || true
   [ "$status" = 0 ] || die "./kotlin publish mavenCentral failed against the stand-in Portal"
   uploads="$(find "$portal" -name 'upload-*.zip' | wc -l | tr -d ' ')"
-  [ "$uploads" = 1 ] || die "the stand-in Portal received $uploads uploads, not 1"
-  cmp -s "$portal/upload-1.zip" "$zip" || die "the upload is not the bundle at $zip"
-  logged="$(deployment_id "$log")"
-  [ "$logged" = "$(cat "$portal/upload-1.id")" ] ||
-    die "the publish log names deployment '$logged', but the stand-in Portal made $(cat "$portal/upload-1.id")"
-  echo "ok   one upload, equal to the checked bundle, logged as deployment $logged"
+  [ "$uploads" = $# ] || die "the stand-in Portal received $uploads uploads, not $#"
+  # Each module uploads its own bundle, in no fixed order.
+  for zip in "$@"; do
+    matched=""
+    for upload in "$portal"/upload-*.zip; do
+      if cmp -s "$upload" "$zip"; then matched="$upload"; break; fi
+    done
+    [ -n "$matched" ] || die "no upload equals the bundle at $zip"
+  done
+  logged="$(deployment_id "$log" | sort | tr '\n' ' ')"
+  made="$(for id in "$portal"/upload-*.id; do cat "$id"; echo; done | sort | tr '\n' ' ')"
+  [ "$logged" = "$made" ] || die "the publish log names deployments '$logged', but the stand-in Portal made '$made'"
+  echo "ok   $# upload(s), equal to the checked bundles, logged as deployment(s) ${logged% }"
 }
 
-# The Toolchain quotes the deployment id in backticks.
+# The Toolchain quotes each module's deployment id in backticks.
 deployment_id() {
   # shellcheck disable=SC2016
-  grep -o 'as deployment `[^`]*`' "$1" | tr -d '`' | awk '{print $3}' | tail -1 || true
+  grep -o 'as deployment `[^`]*`' "$1" | tr -d '`' | awk '{print $3}' || true
 }
 
 [ $# -ge 1 ] || usage
@@ -241,8 +256,8 @@ case "$cmd" in
   green-ci) [ $# -ge 1 ] || usage; green_ci "$@" ;;
   no-snapshots) no_snapshots "${1#v}" ;;
   wasm-ids) v="${1#v}"; shift; wasm_ids "$v" "$@" ;;
-  bundle) bundle "${1#v}" "${2:-}" ;;
-  bundle-digest) bundle_digest "$1" ;;
+  bundle) v="${1#v}"; shift; bundle "$v" "$@" ;;
+  bundle-digest) bundle_digest "$@" ;;
   uploaded) [ $# -ge 2 ] || usage; uploaded "${1#v}" "$2" "${3:-}" ;;
   deployment-id) deployment_id "$1" ;;
   rehearse) [ $# -ge 2 ] || usage; rehearse "$@" ;;
