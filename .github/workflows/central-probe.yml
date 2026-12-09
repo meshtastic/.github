@@ -1,0 +1,82 @@
+name: Maven Central probe
+
+# Reusable: fails when a recent GitHub Release is still not on repo1.maven.org. With
+# publishingMode manual the release workflow only uploads; the version goes public when someone releases the
+# deployment in the Central Portal, and this catches the click that never happened. The caller owns the schedule.
+#
+#   on:
+#     schedule: [{ cron: '17 15 * * *' }]
+#     workflow_dispatch:
+#   jobs:
+#     probe:
+#       uses: meshtastic/.github/.github/workflows/central-probe.yml@<sha>
+#       with:
+#         jvm-artifact: kzstd-jvm
+on:
+  workflow_call:
+    inputs:
+      jvm-artifact:
+        description: The artifact whose POM on repo1 marks a published version.
+        type: string
+        required: true
+      group-path:
+        description: The Maven group as a path.
+        type: string
+        default: org/meshtastic
+      grace-hours:
+        description: How long after its GitHub Release a version may still be waiting in the Portal.
+        type: number
+        default: 6
+      window-days:
+        description: How far back to look at GitHub Releases.
+        type: number
+        default: 14
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Check recent releases are on Maven Central
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Probe repo1 for each recent release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ inputs.jvm-artifact }}
+          GROUP_PATH: ${{ inputs.group-path }}
+          GRACE_HOURS: ${{ inputs.grace-hours }}
+          WINDOW_DAYS: ${{ inputs.window-days }}
+        run: |
+          now=$(date -u +%s)
+          waiting=()
+          while IFS=$'\t' read -r tag published; do
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+            age=$(( (now - $(date -u -d "$published" +%s)) / 3600 ))
+            [ "$age" -le $((WINDOW_DAYS * 24)) ] || continue
+            v="${tag#v}"
+            url="https://repo1.maven.org/maven2/$GROUP_PATH/$ARTIFACT/$v/$ARTIFACT-$v.pom"
+            code=000
+            for _ in 1 2 3; do
+              code=$(curl -sS -o /dev/null -w '%{http_code}' "$url" || echo 000)
+              case "$code" in 200 | 404) break ;; esac
+              sleep 15
+            done
+            case "$code" in
+              200) echo "ok   $v is on Maven Central" ;;
+              404)
+                if [ "$age" -lt "$GRACE_HOURS" ]; then
+                  echo "wait $v released ${age}h ago, inside the ${GRACE_HOURS}h grace"
+                else
+                  echo "::error::$v has had a GitHub Release for ${age}h but repo1 does not serve it; release its deployment in the Central Portal, or re-upload with force_upload if it was dropped"
+                  waiting+=("$v")
+                fi
+                ;;
+              *) echo "::warning::repo1 answered $code for $v; trying again next run" ;;
+            esac
+          done < <(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 20 \
+            --json tagName,publishedAt --jq '.[] | [.tagName, .publishedAt] | @tsv')
+          [ ${#waiting[@]} -gt 0 ] || exit 0
+          echo "Waiting in the [Central Portal](https://central.sonatype.com/publishing/deployments), not on Maven Central: ${waiting[*]}" >> "$GITHUB_STEP_SUMMARY"
+          exit 1

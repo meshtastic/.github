@@ -174,7 +174,9 @@ runs:
         id=$(bash "$RC" deployment-id "$RUNNER_TEMP/publish.log" | tr '\n' ' ')
         id="${id% }"
         echo "deployment=$id" >> "$GITHUB_OUTPUT"
-        echo "Release deployment(s) \`$id\` at https://central.sonatype.com/publishing/deployments" >> "$GITHUB_STEP_SUMMARY"
+        echo "Release deployment(s) \`$id\` at https://central.sonatype.com/publishing/deployments once this workflow is green." >> "$GITHUB_STEP_SUMMARY"
+        # publishingMode is manual: nothing is public until someone releases it in the Portal.
+        echo "::notice title=Waiting in the Central Portal::release deployment(s) $id at https://central.sonatype.com/publishing/deployments"
         bash "$RC" bundle-digest "${bundles[@]}" | diff "$RUNNER_TEMP/bundle.sha256" - ||
           { echo "::error::deployment(s) $id are not the checked bundles; drop them in the Central Portal"; exit 1; }
 
