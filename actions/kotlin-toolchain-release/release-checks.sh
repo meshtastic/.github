@@ -230,7 +230,8 @@ pom_served() {
 portal_api() {
   local method="$1" path="$2" token
   token="$(printf '%s:%s' "${KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_USERNAME:?}" "${KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_PASSWORD:?}" | base64 | tr -d '\n')"
-  [ -z "${GITHUB_ACTIONS:-}" ] || echo "::add-mask::$token"
+  # stderr: stdout is the response the callers parse.
+  [ -z "${GITHUB_ACTIONS:-}" ] || echo "::add-mask::$token" >&2
   # The header goes through curl's config on stdin, never the command line.
   curl -sS --max-time 60 -X "$method" -w '\n%{http_code}' -K - \
     "${KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_API_URL:-https://central.sonatype.com/api/v1}$path" \
