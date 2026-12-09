@@ -20,13 +20,17 @@
 #       this is what stays equal between the checked bundles and the ones uploaded.
 #   release-checks.sh uploaded <version> <jvm artifactId> [--repo1-only]
 #       Print true if this version was uploaded: its GitHub Release exists (made only after an upload, so it marks
-#       one still waiting in the Portal under publishingMode manual), or repo1 serves the artifact's POM. Print false
+#       one still syncing to repo1), or repo1 serves the artifact's POM. Print false
 #       on a 404 from repo1 and fail on anything else. --repo1-only skips the Release, for a repo that makes its
 #       Release before uploading.
 #   release-checks.sh rehearse <signing key file> <zip>...
 #       Run ./kotlin publish mavenCentral against a local stand-in Portal, signed with the given throwaway key, and
 #       fail unless it received one upload per bundle, each equal to one of them, and the log names exactly the
 #       deployments it made. Run it in the directory holding ./kotlin.
+#   release-checks.sh publish-deployments <deployment id>...
+#       Publish validated Central Portal deployments and wait until each is PUBLISHED. Every one must be VALIDATED
+#       before any is published, so a multi-module release goes out whole or not at all. Reads
+#       KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_USERNAME, _PASSWORD and _API_URL, as ./kotlin does.
 #   release-checks.sh deployment-id <publish log>
 #       Print each deployment id ./kotlin publish mavenCentral logged, one per line.
 #
@@ -210,6 +214,46 @@ uploaded() {
   die "Maven Central did not answer 200 or 404 for $url"
 }
 
+portal_api() {
+  local method="$1" path="$2" token
+  token="$(printf '%s:%s' "${KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_USERNAME:?}" "${KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_PASSWORD:?}" | base64 | tr -d '\n')"
+  curl -sS -X "$method" -H "Authorization: Bearer $token" -w '\n%{http_code}' \
+    "${KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_API_URL:-https://central.sonatype.com/api/v1}$path"
+}
+
+deployment_state() {
+  local out code
+  out="$(portal_api POST "/publisher/status?id=$1")" || return 1
+  code="${out##*$'\n'}"
+  [ "$code" = 200 ] || { echo "::error::the Portal answered $code for deployment $1" >&2; return 1; }
+  jq -r '.deploymentState' <<<"${out%$'\n'*}"
+}
+
+publish_deployments() {
+  local id state out deadline
+  for id in "$@"; do
+    state="$(deployment_state "$id")" || die "cannot read deployment $id"
+    [ "$state" = VALIDATED ] || die "deployment $id is $state, not VALIDATED; nothing was published"
+  done
+  for id in "$@"; do
+    out="$(portal_api POST "/publisher/deployment/$id")" || die "cannot publish deployment $id"
+    [ "${out##*$'\n'}" = 204 ] || die "the Portal refused to publish deployment $id: ${out%$'\n'*}"
+    echo "publishing deployment $id"
+  done
+  deadline=$((SECONDS + ${PUBLISH_TIMEOUT:-3600}))
+  for id in "$@"; do
+    while :; do
+      state="$(deployment_state "$id")" || state=unknown
+      case "$state" in
+        PUBLISHED) echo "ok   deployment $id published"; break ;;
+        FAILED) die "deployment $id FAILED in the Portal" ;;
+      esac
+      [ $SECONDS -lt $deadline ] || die "deployment $id is still $state after ${PUBLISH_TIMEOUT:-3600}s"
+      sleep "${PUBLISH_POLL:-10}"
+    done
+  done
+}
+
 rehearse() {
   local key="$1"
   shift
@@ -228,7 +272,6 @@ rehearse() {
     KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_USERNAME=dry-run KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_PASSWORD=dry-run \
     KOTLIN_TOOLCHAIN_SIGNING_KEY="$(cat "$key")" ./kotlin publish mavenCentral 2>&1 | tee "$log"
   status="${PIPESTATUS[0]}"
-  kill "$portal_pid" 2>/dev/null || true
   [ "$status" = 0 ] || die "./kotlin publish mavenCentral failed against the stand-in Portal"
   uploads="$(find "$portal" -name 'upload-*.zip' | wc -l | tr -d ' ')"
   [ "$uploads" = $# ] || die "the stand-in Portal received $uploads uploads, not $#"
@@ -240,6 +283,13 @@ rehearse() {
     done
     [ -n "$matched" ] || die "no upload equals the bundle at $zip"
   done
+  local ids=()
+  read -r -a ids <<<"$(deployment_id "$log" | tr '\n' ' ')"
+  KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_API_URL="http://127.0.0.1:$(cat "$portal/port")/api/v1" \
+    KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_USERNAME=dry-run KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_PASSWORD=dry-run PUBLISH_POLL=0.2 \
+    publish_deployments "${ids[@]}" || die "publishing the rehearsed deployments failed"
+  kill "$portal_pid" 2>/dev/null || true
+  [ "$(find "$portal" -name 'published-*' | wc -l | tr -d ' ')" = $# ] || die "not every rehearsed deployment was published"
   logged="$(deployment_id "$log" | sort | tr '\n' ' ')"
   made="$(for id in "$portal"/upload-*.id; do cat "$id"; echo; done | sort | tr '\n' ' ')"
   [ "$logged" = "$made" ] || die "the publish log names deployments '$logged', but the stand-in Portal made '$made'"
@@ -264,5 +314,6 @@ case "$cmd" in
   uploaded) [ $# -ge 2 ] || usage; uploaded "${1#v}" "$2" "${3:-}" ;;
   deployment-id) deployment_id "$1" ;;
   rehearse) [ $# -ge 2 ] || usage; rehearse "$@" ;;
+  publish-deployments) [ $# -ge 1 ] || usage; publish_deployments "$@" ;;
   *) usage ;;
 esac

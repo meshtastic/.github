@@ -4,9 +4,10 @@
 
     fake-central-portal.py <dir>
 
-Serves the two endpoints `./kotlin publish mavenCentral` calls, on 127.0.0.1 and a free port, which it writes to
-<dir>/port. Each uploaded bundle is saved as <dir>/upload-<n>.zip and reported VALIDATED, or PUBLISHED for an
-AUTOMATIC upload, so the publish command finishes as it would against Central. Point the Toolchain at it with
+Serves the two endpoints `./kotlin publish mavenCentral` calls, and the one that publishes a validated deployment,
+on 127.0.0.1 and a free port, which it writes to <dir>/port. Each uploaded bundle is saved as <dir>/upload-<n>.zip and
+reported VALIDATED, or PUBLISHED for an AUTOMATIC upload, so the publish command finishes as it would against Central.
+Publishing a VALIDATED deployment reports PUBLISHING once, then PUBLISHED, and writes <dir>/published-<id>. Point the Toolchain at it with
 KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_API_URL=http://127.0.0.1:<port>/api/v1.
 """
 
@@ -49,7 +50,16 @@ class Portal(BaseHTTPRequestHandler):
                 return self.reply(404, "text/plain", "unknown deployment")
             status = {"deploymentId": deployment, "deploymentName": "dry run",
                       "deploymentState": deployments[deployment], "purls": []}
+            if deployments[deployment] == "PUBLISHING":
+                deployments[deployment] = "PUBLISHED"
             return self.reply(200, "application/json", json.dumps(status))
+        if url.path.startswith("/api/v1/publisher/deployment/"):
+            deployment = url.path.rsplit("/", 1)[1]
+            if deployments.get(deployment) != "VALIDATED":
+                return self.reply(400, "text/plain", f"deployment is {deployments.get(deployment, 'unknown')}")
+            deployments[deployment] = "PUBLISHING"
+            (out / f"published-{deployment}").write_text("")
+            return self.reply(204, "text/plain", "")
         return self.reply(404, "text/plain", "not a publisher endpoint")
 
     # The Toolchain streams the bundle chunked, without a Content-Length.
