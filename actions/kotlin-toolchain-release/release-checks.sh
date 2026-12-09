@@ -297,8 +297,17 @@ rehearse() {
   python3 -I "$here/fake-central-portal.py" "$portal" >"$portal/portal.log" 2>&1 &
   portal_pid=$!
   trap 'kill "$portal_pid" 2>/dev/null || true' EXIT
-  for _ in $(seq 50); do [ -s "$portal/port" ] && break; sleep 0.2; done
-  [ -s "$portal/port" ] || die "the stand-in Portal did not start"
+  # A freshly installed Python can take a while to start on a cold runner.
+  for _ in $(seq 300); do
+    [ -s "$portal/port" ] && break
+    kill -0 "$portal_pid" 2>/dev/null || break
+    sleep 0.2
+  done
+  if [ ! -s "$portal/port" ]; then
+    echo "$(python3 -V 2>&1) at $(command -v python3); stand-in Portal output:" >&2
+    cat "$portal/portal.log" >&2
+    die "the stand-in Portal did not start"
+  fi
   KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_API_URL="http://127.0.0.1:$(cat "$portal/port")/api/v1" \
     KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_USERNAME=dry-run KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_PASSWORD=dry-run \
     KOTLIN_TOOLCHAIN_SIGNING_KEY="$(cat "$key")" ./kotlin publish mavenCentral 2>&1 | tee "$log"
