@@ -29,9 +29,10 @@
 #       fail unless it received one upload per bundle, each equal to one of them, and the log names exactly the
 #       deployments it made. Run it in the directory holding ./kotlin.
 #   release-checks.sh publish-deployments <deployment id>...
-#       Publish validated Central Portal deployments and wait until each is PUBLISHED. Every one must be VALIDATED
-#       before any is published, so a multi-module release goes out whole or not at all. Reads
-#       KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_USERNAME, _PASSWORD and _API_URL, as ./kotlin does.
+#       Publish validated Central Portal deployments and wait until each is PUBLISHED. Nothing is published unless
+#       every one is VALIDATED (or already PUBLISHED, which is skipped); if a publish call still fails after retries,
+#       the error names which deployments went out and which to publish by hand. Reads
+#       KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_USERNAME, _PASSWORD and _API_URL, as ./kotlin does; PUBLISH_TIMEOUT (1800s).
 #   release-checks.sh deployment-id <publish log>
 #       Print each deployment id ./kotlin publish mavenCentral logged, one per line.
 #
@@ -46,7 +47,7 @@ die() {
 }
 
 usage() {
-  sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//' >&2
+  awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0" >&2
   exit 2
 }
 
@@ -206,7 +207,7 @@ uploaded() {
     if [ "$(pom_served "$version" "$a")" = true ]; then found+=("$a"); else missing+=("$a"); fi
   done
   if [ ${#found[@]} -gt 0 ] && [ ${#missing[@]} -gt 0 ]; then
-    die "repo1 serves ${found[*]} $version but not ${missing[*]}: a module's deployment was dropped or failed. Publish it from the Central Portal if it is still VALIDATED, or ask Central support; a re-run cannot upload one module alone"
+    die "repo1 serves ${found[*]} $version but not ${missing[*]}. If the missing ones published in the last 30 minutes, repo1 is still syncing: re-run later. If they are still VALIDATED, publish them in the Central Portal; never drop them, since a re-run cannot upload one module alone"
   fi
   [ ${#found[@]} -gt 0 ] && echo true || echo false
 }
@@ -229,8 +230,11 @@ pom_served() {
 portal_api() {
   local method="$1" path="$2" token
   token="$(printf '%s:%s' "${KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_USERNAME:?}" "${KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_PASSWORD:?}" | base64 | tr -d '\n')"
-  curl -sS -X "$method" -H "Authorization: Bearer $token" -w '\n%{http_code}' \
-    "${KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_API_URL:-https://central.sonatype.com/api/v1}$path"
+  [ -z "${GITHUB_ACTIONS:-}" ] || echo "::add-mask::$token"
+  # The header goes through curl's config on stdin, never the command line.
+  curl -sS --max-time 60 -X "$method" -w '\n%{http_code}' -K - \
+    "${KOTLIN_TOOLCHAIN_MAVEN_CENTRAL_API_URL:-https://central.sonatype.com/api/v1}$path" \
+    <<<"header = \"Authorization: Bearer $token\""
 }
 
 deployment_state() {
@@ -242,25 +246,40 @@ deployment_state() {
 }
 
 publish_deployments() {
-  local id state out deadline
+  local id state out deadline unread=0 todo=() sent=()
   for id in "$@"; do
-    state="$(deployment_state "$id")" || die "cannot read deployment $id"
-    [ "$state" = VALIDATED ] || die "deployment $id is $state, not VALIDATED; nothing was published"
+    state="$(deployment_state "$id")" || die "cannot read deployment $id; nothing was published"
+    case "$state" in
+      VALIDATED) todo+=("$id") ;;
+      PUBLISHING | PUBLISHED) echo "deployment $id is already $state" ;;
+      *) die "deployment $id is $state, not VALIDATED; this step published nothing" ;;
+    esac
   done
-  for id in "$@"; do
-    out="$(portal_api POST "/publisher/deployment/$id")" || die "cannot publish deployment $id"
-    [ "${out##*$'\n'}" = 204 ] || die "the Portal refused to publish deployment $id: ${out%$'\n'*}"
+  for id in ${todo[@]+"${todo[@]}"}; do
+    out=""
+    for attempt in 1 2 3; do
+      out="$(portal_api POST "/publisher/deployment/$id")" || out=$'\n000'
+      [ "${out##*$'\n'}" = 204 ] && break
+      echo "publishing deployment $id: HTTP ${out##*$'\n'} (attempt $attempt)" >&2
+      sleep "${PUBLISH_POLL:-10}"
+    done
+    if [ "${out##*$'\n'}" != 204 ]; then
+      [ ${#sent[@]} -eq 0 ] && die "the Portal refused to publish deployment $id: ${out%$'\n'*}; nothing was published"
+      die "deployment(s) ${sent[*]} are publishing but $id was refused (${out%$'\n'*}): publish ${todo[*]:${#sent[@]}} in the Central Portal, never drop them"
+    fi
+    sent+=("$id")
     echo "publishing deployment $id"
   done
-  deadline=$((SECONDS + ${PUBLISH_TIMEOUT:-3600}))
+  deadline=$((SECONDS + ${PUBLISH_TIMEOUT:-1800}))
   for id in "$@"; do
     while :; do
-      state="$(deployment_state "$id")" || state=unknown
+      if state="$(deployment_state "$id")"; then unread=0; else state=unknown; unread=$((unread + 1)); fi
       case "$state" in
         PUBLISHED) echo "ok   deployment $id published"; break ;;
         FAILED) die "deployment $id FAILED in the Portal" ;;
       esac
-      [ $SECONDS -lt $deadline ] || die "deployment $id is still $state after ${PUBLISH_TIMEOUT:-3600}s"
+      [ $unread -lt 10 ] || die "cannot read deployment $id from the Portal, ten times running"
+      [ $SECONDS -lt $deadline ] || die "deployment $id is still $state after ${PUBLISH_TIMEOUT:-1800}s"
       sleep "${PUBLISH_POLL:-10}"
     done
   done

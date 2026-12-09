@@ -133,10 +133,11 @@ jobs:
         run: |
           bash "$CHANGELOG_SH" cut "$V"
           bash "$CHANGELOG_SH" notes "$V" > "$RUNNER_TEMP/notes.md"
+          eof="EOF_$(openssl rand -hex 16)"
           {
-            echo "body<<RELEASE_NOTES_EOF"
+            echo "body<<$eof"
             cat "$RUNNER_TEMP/notes.md"
-            echo "RELEASE_NOTES_EOF"
+            echo "$eof"
           } >> "$GITHUB_OUTPUT"
 
       - name: Open or update the pull request

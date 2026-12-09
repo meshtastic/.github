@@ -216,7 +216,7 @@ runs:
         if [ "$PUBLISHED" = true ]; then
           echo "::error::deployment(s) $ID are published but the release did not finish; re-run once repo1 serves the version, which skips the upload"
         else
-          echo "::error::deployment(s) $ID were uploaded but the release did not finish; drop any still VALIDATED at https://central.sonatype.com/publishing/deployments before re-running, and re-run once repo1 serves any that published"
+          echo "::error::deployment(s) $ID were uploaded but the release did not finish. If the log says nothing was published, drop them at https://central.sonatype.com/publishing/deployments and re-run. If any is publishing, publish the rest there, never drop them, and re-run once repo1 serves the version"
         fi
 
     - name: Dry-run verdict
