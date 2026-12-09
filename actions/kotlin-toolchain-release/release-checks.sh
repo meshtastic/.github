@@ -61,13 +61,16 @@ green_ci() {
   # checks[i] is a required context and apps[i] the app the ruleset pins it to (empty: any).
   local -a checks=() apps=()
   local name app branch
-  branch="$(gh api "repos/$repo" --jq .default_branch)"
+  local rules
+  branch="$(gh api "repos/$repo" --jq .default_branch)" || die "cannot read $repo"
+  rules="$(gh api "repos/$repo/rules/branches/$branch" \
+    --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "\(.context)\t\(.integration_id // "")"')" ||
+    die "cannot read the rules on $branch; refusing to release without its required checks"
   while IFS=$'\t' read -r name app; do
     [ -n "$name" ] || continue
     checks+=("$name")
     apps+=("$app")
-  done < <(gh api "repos/$repo/rules/branches/$branch" \
-    --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "\(.context)\t\(.integration_id // "")"')
+  done <<<"$rules"
   local known
   for name in "$@"; do
     known=false
@@ -202,9 +205,10 @@ uploaded() {
     echo true
     return
   fi
-  local a found=() missing=()
+  local a served found=() missing=()
   for a in ${artifact//,/ }; do
-    if [ "$(pom_served "$version" "$a")" = true ]; then found+=("$a"); else missing+=("$a"); fi
+    served="$(pom_served "$version" "$a")" || exit 1
+    if [ "$served" = true ]; then found+=("$a"); else missing+=("$a"); fi
   done
   if [ ${#found[@]} -gt 0 ] && [ ${#missing[@]} -gt 0 ]; then
     die "repo1 serves ${found[*]} $version but not ${missing[*]}. If the missing ones published in the last 30 minutes, repo1 is still syncing: re-run later. If they are still VALIDATED, publish them in the Central Portal; never drop them, since a re-run cannot upload one module alone"
@@ -265,8 +269,15 @@ publish_deployments() {
       sleep "${PUBLISH_POLL:-10}"
     done
     if [ "${out##*$'\n'}" != 204 ]; then
-      [ ${#sent[@]} -eq 0 ] && die "the Portal refused to publish deployment $id: ${out%$'\n'*}; nothing was published"
-      die "deployment(s) ${sent[*]} are publishing but $id was refused (${out%$'\n'*}): publish ${todo[*]:${#sent[@]}} in the Central Portal, never drop them"
+      # A lost acknowledgement is not a refusal: ask the Portal what happened before saying anything was spared.
+      state="$(deployment_state "$id")" || state=unknown
+      case "$state" in
+        PUBLISHING | PUBLISHED) ;;
+        VALIDATED)
+          [ ${#sent[@]} -eq 0 ] && die "the Portal refused to publish deployment $id: ${out%$'\n'*}; nothing was published"
+          die "deployment(s) ${sent[*]} are publishing but $id was refused (${out%$'\n'*}): publish ${todo[*]:${#sent[@]}} in the Central Portal, never drop them" ;;
+        *) die "cannot tell whether deployment $id was published (state $state): check ${todo[*]} at https://central.sonatype.com/publishing/deployments and drop nothing" ;;
+      esac
     fi
     sent+=("$id")
     echo "publishing deployment $id"

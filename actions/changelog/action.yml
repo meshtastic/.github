@@ -32,7 +32,13 @@ runs:
         FRAGMENTS: ${{ inputs.fragments }}
       run: |
         chmod +x "$SHARED"
-        echo "CHANGELOG_SH=$SHARED" >> "$GITHUB_ENV"
+        # The script lives in the action, so later steps need the consumer's paths to find its changelog.
+        {
+          echo "CHANGELOG_SH=$SHARED"
+          echo "CHANGELOG_ROOT=$GITHUB_WORKSPACE"
+          echo "CHANGELOG=$GITHUB_WORKSPACE/$CHANGELOG_FILE"
+          echo "CHANGELOG_DIR=$GITHUB_WORKSPACE/$FRAGMENTS"
+        } >> "$GITHUB_ENV"
         if [ -n "$COPY" ]; then
           if ! diff -u "$COPY" "$SHARED"; then
             echo "::error file=$COPY::$COPY differs from the shared changelog.sh; copy it from the pinned meshtastic/.github actions/changelog"
@@ -41,5 +47,5 @@ runs:
           echo "ok   $COPY equals the shared changelog.sh"
         fi
         if [ "$CHECK" = true ]; then
-          CHANGELOG="$GITHUB_WORKSPACE/$CHANGELOG_FILE" CHANGELOG_DIR="$GITHUB_WORKSPACE/$FRAGMENTS" "$SHARED" check
+          CHANGELOG_ROOT="$GITHUB_WORKSPACE" CHANGELOG="$GITHUB_WORKSPACE/$CHANGELOG_FILE" CHANGELOG_DIR="$GITHUB_WORKSPACE/$FRAGMENTS" "$SHARED" check
         fi

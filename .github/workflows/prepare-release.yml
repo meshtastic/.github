@@ -107,7 +107,8 @@ jobs:
             reason=$(cat "$RUNNER_TEMP/next.log")
             reason="${reason:-inferred from [Unreleased]}"
           fi
-          if [[ ! "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          if [[ ! "$V" =~ $semver ]]; then
             echo "::error::'$V' is not a SemVer version"
             exit 1
           fi

@@ -21,11 +21,11 @@ on:
         type: string
         default: .
       add-paths:
-        description: Paths the pull request commits, relative to the repository root, one per line.
+        description: >-
+          Paths the pull request commits, relative to the repository root, one per line. Empty means plugins and
+          scripts/sync-toolchain-plugins.sh under working-directory.
         type: string
-        default: |
-          plugins
-          scripts/sync-toolchain-plugins.sh
+        default: ""
       title:
         description: Pull request title and commit message. {0} is the new toolchain-plugins tag.
         type: string
@@ -74,11 +74,24 @@ jobs:
           echo "::notice::toolchain-plugins $before -> $after"
           { echo "changed=true"; echo "before=$before"; echo "after=$after"; } >> "$GITHUB_OUTPUT"
 
+      - name: Choose the paths to commit
+        id: paths
+        env:
+          ADD_PATHS: ${{ inputs.add-paths }}
+          WD: ${{ inputs.working-directory }}
+        run: |
+          if [ -z "${ADD_PATHS//[[:space:]]/}" ]; then
+            d="${WD%/}"; d="${d#./}"; [ "$d" = . ] && d=""
+            ADD_PATHS="${d:+$d/}plugins"$'\n'"${d:+$d/}scripts/sync-toolchain-plugins.sh"
+          fi
+          eof="EOF_$(openssl rand -hex 16)"
+          { echo "paths<<$eof"; printf '%s\n' "$ADD_PATHS"; echo "$eof"; } >> "$GITHUB_OUTPUT"
+
       - name: Open the pull request
         if: steps.sync.outputs.changed == 'true'
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8
         with:
-          add-paths: ${{ inputs.add-paths }}
+          add-paths: ${{ steps.paths.outputs.paths }}
           branch: build/toolchain-plugins-update
           delete-branch: true
           author: 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'
