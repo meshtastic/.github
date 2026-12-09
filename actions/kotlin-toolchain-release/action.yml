@@ -1,0 +1,25 @@
+name: Kotlin Toolchain release gates
+description: >-
+  Makes the release gates for a Kotlin Toolchain library published to Maven Central available to the rest of the job:
+  sets RELEASE_CHECKS to release-checks.sh (green CI on the commit, no -SNAPSHOT dependency, the wasm artifact ids,
+  the Central bundle against Maven Local, whether a version was already uploaded, a rehearsal of the upload against a
+  local stand-in for the Central Portal) and MAVEN_GROUP_PATH. Later steps run "$RELEASE_CHECKS" <command> ...; the
+  script's header documents each command. A maintainer runs the same script from a shell.
+
+inputs:
+  group-path:
+    description: The Maven group as a path, which every command reads from Maven Local and repo1.
+    default: org/meshtastic
+
+runs:
+  using: composite
+  steps:
+    - name: Set RELEASE_CHECKS
+      shell: bash
+      env:
+        CHECKS: ${{ github.action_path }}/release-checks.sh
+        GROUP_PATH: ${{ inputs.group-path }}
+      run: |
+        chmod +x "$CHECKS"
+        echo "RELEASE_CHECKS=$CHECKS" >> "$GITHUB_ENV"
+        echo "MAVEN_GROUP_PATH=$GROUP_PATH" >> "$GITHUB_ENV"

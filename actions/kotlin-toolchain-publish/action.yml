@@ -1,0 +1,237 @@
+name: Kotlin Toolchain Maven Central publish
+description: >-
+  Publishes a Kotlin Toolchain library to Maven Central in three phases a release job calls in order, with its own steps
+  (extra packages, attestation, the tag and the GitHub Release) between them. check stages the library in Maven Local
+  and runs the gates: no -SNAPSHOT dependency, the wasm artifact ids, and the Central bundle against the staged files;
+  a dry run also signs with a throwaway key and rehearses the upload against a local stand-in Portal. upload skips a
+  version already uploaded, otherwise runs ./kotlin publish mavenCentral and checks the upload is the checked bundle.
+  verdict ends a dry run, failing with every gate a real release would stop at. Pass the signing key and Portal
+  credentials as KOTLIN_TOOLCHAIN_* environment variables on the step; the gates come from release-checks.sh in
+  kotlin-toolchain-release.
+
+inputs:
+  phase:
+    description: check, upload or verdict.
+    required: true
+  version:
+    description: The version being released, without a leading v.
+    default: ""
+  modules:
+    description: >-
+      The published modules, space-separated. Each one's prepareMavenCentralBundle task builds its Central bundle, and
+      publish mavenCentral uploads each as its own deployment.
+    default: ""
+  working-directory:
+    description: Directory holding the ./kotlin wrapper, relative to the workspace.
+    default: .
+  wasm-ids:
+    description: The wasm artifact ids the release must stage, space-separated. Empty skips the gate.
+    default: ""
+  jvm-artifact:
+    description: >-
+      The artifact whose POM on repo1 marks a published version, for upload; comma-separated, one per module, when
+      several publish, and a version only some of them serve fails.
+    default: ""
+  dry-run:
+    description: true for a dry run, which tags, publishes and releases nothing.
+    default: "false"
+  publish:
+    description: >-
+      true to publish the deployments once the uploaded bundles match the checked ones, all or none; false leaves
+      them VALIDATED in the Central Portal for a person to release. Keep publishingMode manual either way, so the
+      check runs before anything is public.
+    default: "true"
+  release-marker:
+    description: >-
+      true when the GitHub Release is made only after the upload, so its existence marks an upload waiting in the
+      Portal. false for a repo that makes the Release first; then only repo1 counts.
+    default: "true"
+  force-upload:
+    description: true to upload even though the GitHub Release exists, after the deployment failed or was dropped in the Portal.
+    default: "false"
+  refused:
+    description: For verdict, the refused output of check.
+    default: ""
+  tag-taken:
+    description: For verdict, true when the version's tag already exists on another commit.
+    default: "false"
+  group-path:
+    description: The Maven group as a path.
+    default: org/meshtastic
+
+outputs:
+  refused:
+    description: From check, the gates a real release would stop at, space-separated (always empty outside a dry run).
+    value: ${{ steps.check.outputs.refused }}
+  attestation:
+    description: From check, a directory holding every staged file but signatures and checksums, to attest.
+    value: ${{ steps.check.outputs.attestation }}
+  uploaded:
+    description: From upload, true when the version was already uploaded and the upload was skipped.
+    value: ${{ steps.upload.outputs.uploaded }}
+  deployment:
+    description: From upload, the Central Portal deployments it made, space-separated.
+    value: ${{ steps.upload.outputs.deployment }}
+  published:
+    description: From upload, true when the deployments were published.
+    value: ${{ steps.upload.outputs.published }}
+
+runs:
+  using: composite
+  steps:
+    - name: Stage and check the publication
+      id: check
+      if: inputs.phase == 'check'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        RC: ${{ github.action_path }}/../kotlin-toolchain-release/release-checks.sh
+        V: ${{ inputs.version }}
+        MODULES: ${{ inputs.modules }}
+        WASM_IDS: ${{ inputs.wasm-ids }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        MAVEN_GROUP_PATH: ${{ inputs.group-path }}
+      run: |
+        set -euo pipefail
+        : "${V:?version is required}" "${MODULES:?modules is required}"
+        export MAVEN_LOCAL="${MAVEN_LOCAL:-$RUNNER_TEMP/m2}"
+        echo "MAVEN_LOCAL=$MAVEN_LOCAL" >> "$GITHUB_ENV"
+        bundles=() tasks=()
+        for m in $MODULES; do
+          bundles+=("$PWD/build/tasks/_${m}_prepareMavenCentralBundle/${m}-central-bundle.zip")
+          tasks+=(":$m:prepareMavenCentralBundle")
+        done
+        echo "KOTLIN_TOOLCHAIN_PUBLISH_BUNDLES=${bundles[*]}" >> "$GITHUB_ENV"
+        refused=""
+        # A real release stops at the first refused gate; a dry run runs them all and lists them for verdict.
+        gate() {
+          local name="$1"
+          shift
+          if ! "$@"; then
+            [ "$DRY_RUN" = true ] || exit 1
+            echo "::warning::a real release would stop at $name"
+            refused="$refused $name"
+          fi
+        }
+        # The Toolchain never signs a Maven Local publication; signing happens on the Central upload.
+        KOTLIN_CLI_JAVA_OPTIONS="-Dmaven.repo.local=$MAVEN_LOCAL" ./kotlin publish mavenLocal
+        gate no-snapshots bash "$RC" no-snapshots "$V"
+        # shellcheck disable=SC2086 # the ids are space-separated
+        [ -z "$WASM_IDS" ] || gate wasm-ids bash "$RC" wasm-ids "$V" $WASM_IDS
+        if [ "$DRY_RUN" = true ]; then
+          export GNUPGHOME="$RUNNER_TEMP/gnupg-dry-run"
+          mkdir -p "$GNUPGHOME" && chmod 700 "$GNUPGHOME"
+          gpg --batch --quiet --passphrase '' --quick-gen-key "$GITHUB_REPOSITORY dry run <dry-run@invalid>" ed25519 sign never
+          gpg --batch --armor --export-secret-keys > "$RUNNER_TEMP/dry-run-key.asc"
+          KOTLIN_TOOLCHAIN_SIGNING_KEY="$(cat "$RUNNER_TEMP/dry-run-key.asc")"
+          export KOTLIN_TOOLCHAIN_SIGNING_KEY
+          unset KOTLIN_TOOLCHAIN_SIGNING_KEY_PASSPHRASE
+        fi
+        # The bundle is what publish mavenCentral uploads; checking it against Maven Local, which is attested, keeps
+        # the attestation honest. The digest outlives the re-signing every publish does.
+        check_bundle() {
+          local t
+          for t in "${tasks[@]}"; do ./kotlin task "$t" || return 1; done
+          bash "$RC" bundle "$V" "${bundles[@]}" &&
+            bash "$RC" bundle-digest "${bundles[@]}" > "$RUNNER_TEMP/bundle.sha256"
+        }
+        gate bundle check_bundle
+        attestation="$RUNNER_TEMP/maven-attestation"
+        mkdir -p "$attestation"
+        find "$MAVEN_LOCAL/$MAVEN_GROUP_PATH" -path "*/$V/*" -type f \
+          ! -name '*.asc' ! -name '*.md5' ! -name '*.sha1' ! -name '*.sha256' ! -name '*.sha512' \
+          ! -name '_remote.repositories' -exec cp {} "$attestation/" \;
+        ls -1 "$attestation"
+        echo "attestation=$attestation" >> "$GITHUB_OUTPUT"
+        if [ "$DRY_RUN" = true ]; then
+          rehearse() {
+            bash "$RC" rehearse "$RUNNER_TEMP/dry-run-key.asc" "${bundles[@]}" &&
+              bash "$RC" bundle-digest "${bundles[@]}" | diff "$RUNNER_TEMP/bundle.sha256" -
+          }
+          gate upload-rehearsal rehearse
+        fi
+        echo "refused=${refused# }" >> "$GITHUB_OUTPUT"
+
+    - name: Upload to Maven Central
+      id: upload
+      if: inputs.phase == 'upload'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        RC: ${{ github.action_path }}/../kotlin-toolchain-release/release-checks.sh
+        V: ${{ inputs.version }}
+        JVM_ARTIFACT: ${{ inputs.jvm-artifact }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        FORCE_UPLOAD: ${{ inputs.force-upload }}
+        RELEASE_MARKER: ${{ inputs.release-marker }}
+        PUBLISH: ${{ inputs.publish }}
+        MAVEN_GROUP_PATH: ${{ inputs.group-path }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        : "${V:?version is required}" "${JVM_ARTIFACT:?jvm-artifact is required}"
+        read -r -a bundles <<<"${KOTLIN_TOOLCHAIN_PUBLISH_BUNDLES:?run the check phase first}"
+        # Sonatype rejects a re-upload. An upload is a 404 on repo1 while it waits in the Portal or syncs (10 to 30
+        # minutes), so the GitHub Release, made only after an upload, marks it.
+        mode=""
+        [ "$RELEASE_MARKER" = true ] || mode=--repo1-only
+        if [ "$FORCE_UPLOAD" = true ]; then uploaded=false; else uploaded=$(bash "$RC" uploaded "$V" "$JVM_ARTIFACT" $mode); fi
+        echo "uploaded=$uploaded" >> "$GITHUB_OUTPUT"
+        if [ "$DRY_RUN" = true ] || [ "$uploaded" = true ]; then
+          echo "not uploading (dry run: $DRY_RUN, already uploaded: $uploaded)"
+          exit 0
+        fi
+        : "${KOTLIN_TOOLCHAIN_SIGNING_KEY:?pass the signing key as KOTLIN_TOOLCHAIN_SIGNING_KEY}"
+        # Name the deployments even when publish dies part way, so the failure step can point at them.
+        name_deployments() {
+          local d
+          d=$(bash "$RC" deployment-id "$RUNNER_TEMP/publish.log" 2>/dev/null | tr '\n' ' ')
+          [ -z "${d// }" ] || echo "deployment=${d% }" >> "$GITHUB_OUTPUT"
+        }
+        trap name_deployments EXIT
+        # publishingMode is manual, so each deployment stops at VALIDATED: nothing is public yet.
+        ./kotlin publish mavenCentral 2>&1 | tee "$RUNNER_TEMP/publish.log"
+        read -r -a ids <<<"$(bash "$RC" deployment-id "$RUNNER_TEMP/publish.log" | tr '\n' ' ')"
+        [ ${#ids[@]} -gt 0 ] || { echo "::error::the publish log names no deployment"; exit 1; }
+        bash "$RC" bundle-digest "${bundles[@]}" | diff "$RUNNER_TEMP/bundle.sha256" - ||
+          { echo "::error::deployment(s) ${ids[*]} are not the checked bundles; drop them in the Central Portal"; exit 1; }
+        if [ "$PUBLISH" = true ]; then
+          bash "$RC" publish-deployments "${ids[@]}"
+          echo "published=true" >> "$GITHUB_OUTPUT"
+          echo "Published deployment(s) \`${ids[*]}\` to Maven Central; repo1 serves $V within about 30 minutes." >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "Release deployment(s) \`${ids[*]}\` at https://central.sonatype.com/publishing/deployments once this workflow is green." >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Waiting in the Central Portal::release deployment(s) ${ids[*]} at https://central.sonatype.com/publishing/deployments"
+        fi
+
+    # Without the GitHub Release a re-run uploads again, so a waiting deployment has to go first. A published one
+    # cannot go: a re-run once repo1 serves it skips the upload and finishes the tag and the Release.
+    - name: Name the deployment a re-run would duplicate
+      if: failure() && inputs.phase == 'upload' && steps.upload.outputs.deployment != ''
+      shell: bash
+      env:
+        ID: ${{ steps.upload.outputs.deployment }}
+        PUBLISHED: ${{ steps.upload.outputs.published }}
+      run: |
+        if [ "$PUBLISHED" = true ]; then
+          echo "::error::deployment(s) $ID are published but the release did not finish; re-run once repo1 serves the version, which skips the upload"
+        else
+          echo "::error::deployment(s) $ID were uploaded but the release did not finish. If the log says nothing was published, drop them at https://central.sonatype.com/publishing/deployments and re-run. If any is publishing, publish the rest there, never drop them, and re-run once repo1 serves the version"
+        fi
+
+    - name: Dry-run verdict
+      if: inputs.phase == 'verdict'
+      shell: bash
+      env:
+        V: ${{ inputs.version }}
+        REFUSED_GATES: ${{ inputs.refused }}
+        TAG_TAKEN: ${{ inputs.tag-taken }}
+      run: |
+        refused="$REFUSED_GATES"
+        [ "$TAG_TAKEN" != true ] || refused="existing-tag $refused"
+        refused="${refused% }"
+        if [ -n "$refused" ]; then
+          echo "::error::a real release of $V would stop at: $refused"
+          exit 1
+        fi
+        echo "dry run passed every gate for $V; nothing was tagged, published or released"

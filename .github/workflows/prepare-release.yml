@@ -1,0 +1,170 @@
+name: Prepare release
+
+# Reusable: opens, or updates, the one release pull request. The version is the input, or else the one
+# `changelog.sh next` infers from [Unreleased] and the changelog fragments, floored by the committed ABI dumps.
+# The workflow stamps it with the caller's set-version command, cuts CHANGELOG.md and pushes branch release/next.
+# Merging the pull request releases it: the caller's release workflow runs on the CHANGELOG.md change.
+#
+# A pull request opened with the workflow's own token starts no checks, so the required checks never report.
+# Pass a GitHub App (contents and pull requests write) as app-client-id and the APP_PRIVATE_KEY secret; without
+# one the workflow falls back to its own token, and a person has to close and reopen the pull request.
+#
+#   jobs:
+#     prepare:
+#       permissions: { contents: write, pull-requests: write }
+#       uses: meshtastic/.github/.github/workflows/prepare-release.yml@<sha>
+#       with:
+#         set-version: scripts/set-version.sh "$V"
+#         app-client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+#       secrets:
+#         APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The version to release, without a leading v. Empty infers it with changelog.sh next.
+        type: string
+        default: ''
+      set-version:
+        description: >-
+          Shell command that writes the version into every version source, with the version in $V. Empty for a
+          repo whose only version source is CHANGELOG.md.
+        type: string
+        default: ''
+      changelog-script:
+        description: The repository's copy of changelog.sh.
+        type: string
+        default: scripts/changelog.sh
+      title:
+        description: Pull request title and commit message. {0} is the version.
+        type: string
+        default: 'chore(release): {0}'
+      signoff:
+        description: Sign off the commit, for a repository that requires DCO.
+        type: boolean
+        default: false
+      app-client-id:
+        description: Client ID of the GitHub App that opens the pull request. Empty uses the workflow's own token.
+        type: string
+        default: ''
+    secrets:
+      APP_PRIVATE_KEY:
+        description: Private key of the GitHub App named by app-client-id.
+        required: false
+    outputs:
+      version:
+        description: The version the pull request releases.
+        value: ${{ jobs.prepare.outputs.version }}
+      pull-request:
+        description: The release pull request's URL.
+        value: ${{ jobs.prepare.outputs.pull-request }}
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Open the release pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+      pull-request: ${{ steps.pr.outputs.pull-request-url }}
+    steps:
+      - name: Mint the GitHub App token
+        id: app
+        if: inputs.app-client-id != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Always the default branch, so a manual run from another branch still prepares main.
+          ref: ${{ github.event.repository.default_branch }}
+          # Every tag, for the ABI floor against the newest release.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Choose the version
+        id: next
+        env:
+          REQUESTED: ${{ inputs.version }}
+          CHANGELOG_SH: ${{ inputs.changelog-script }}
+        run: |
+          if [ -n "$REQUESTED" ]; then
+            V="${REQUESTED#v}"
+            reason="requested"
+          else
+            V=$(bash "$CHANGELOG_SH" next 2> "$RUNNER_TEMP/next.log") || { cat "$RUNNER_TEMP/next.log"; exit 1; }
+            reason=$(cat "$RUNNER_TEMP/next.log")
+            reason="${reason:-inferred from [Unreleased]}"
+          fi
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          if [[ ! "$V" =~ $semver ]]; then
+            echo "::error::'$V' is not a SemVer version"
+            exit 1
+          fi
+          if git rev-parse --quiet --verify "refs/tags/v$V" >/dev/null; then
+            echo "::error::v$V is already tagged"
+            exit 1
+          fi
+          echo "::notice::releasing $V ($reason)"
+          { echo "version=$V"; echo "reason=${reason//$'\n'/ }"; } >> "$GITHUB_OUTPUT"
+
+      - name: Stamp the version sources
+        if: inputs.set-version != ''
+        env:
+          V: ${{ steps.next.outputs.version }}
+          SET_VERSION: ${{ inputs.set-version }}
+        run: bash -euo pipefail -c "$SET_VERSION"
+
+      - name: Cut the changelog
+        id: cut
+        env:
+          V: ${{ steps.next.outputs.version }}
+          CHANGELOG_SH: ${{ inputs.changelog-script }}
+        run: |
+          bash "$CHANGELOG_SH" cut "$V"
+          bash "$CHANGELOG_SH" notes "$V" > "$RUNNER_TEMP/notes.md"
+          eof="EOF_$(openssl rand -hex 16)"
+          {
+            echo "body<<$eof"
+            cat "$RUNNER_TEMP/notes.md"
+            echo "$eof"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the pull request
+        id: pr
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8
+        with:
+          token: ${{ steps.app.outputs.token || github.token }}
+          branch: release/next
+          delete-branch: true
+          # One identity for author, committer and sign-off, so DCO matches.
+          author: 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'
+          committer: 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'
+          signoff: ${{ inputs.signoff }}
+          commit-message: ${{ format(inputs.title, steps.next.outputs.version) }}
+          title: ${{ format(inputs.title, steps.next.outputs.version) }}
+          body: |
+            Releases **${{ steps.next.outputs.version }}** (${{ steps.next.outputs.reason }}). Merging it starts the release workflow, which runs every gate, publishes to Maven Central, then tags and makes the GitHub Release. Nothing published can be taken back, so read the section below.
+
+            The section below is the GitHub Release body. To change the version, re-run Prepare release with `version` set.
+
+            ---
+
+            ${{ steps.cut.outputs.body }}
+
+      - name: Say how to start the checks
+        if: inputs.app-client-id == '' && steps.pr.outputs.pull-request-operation == 'created'
+        env:
+          URL: ${{ steps.pr.outputs.pull-request-url }}
+        run: echo "::warning::opened with the workflow's own token, so no checks start; close and reopen $URL"
