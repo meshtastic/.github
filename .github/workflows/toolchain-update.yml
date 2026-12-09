@@ -1,0 +1,92 @@
+name: Update Kotlin Toolchain
+
+# Reusable: `./kotlin update` rewrites the kotlin and kotlin.bat wrappers to the newest Toolchain release, version and
+# checksum together, and this opens a pull request with the result. Renovate cannot do it: the checksum is of the
+# CLI download, and the wrapper script itself changes between releases.
+#
+# The caller owns the schedule, the concurrency group and the permissions: its job must grant `contents: write` and
+# `pull-requests: write`, which this workflow needs to push the branch and open the pull request. A person merges the
+# pull request. It uses the workflow's own token, so the repository must allow Actions to create pull requests, and a
+# pull request opened this way starts no checks by itself: close it and reopen it, and they run.
+#
+#   jobs:
+#     update:
+#       permissions: { contents: write, pull-requests: write }
+#       uses: meshtastic/.github/.github/workflows/toolchain-update.yml@<sha>
+#       with:
+#         review-notes: 'Before merging, read the Toolchain release notes.'
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory that holds the kotlin and kotlin.bat wrappers, relative to the repository root.
+        type: string
+        default: .
+      add-paths:
+        description: Paths the pull request commits, relative to the repository root, one per line.
+        type: string
+        default: |
+          kotlin
+          kotlin.bat
+      title:
+        description: Pull request title and commit message. {0} is the new Toolchain version.
+        type: string
+        default: 'build(deps): Kotlin Toolchain {0}'
+      review-notes:
+        description: What a person checks before merging, as one paragraph. The pull request body appends that it is never merged automatically.
+        type: string
+        default: 'Before merging, read the [Toolchain release notes](https://github.com/JetBrains/kotlin-toolchain/releases).'
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    name: Update the Kotlin Toolchain wrappers
+    if: github.repository_owner == 'meshtastic'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      KOTLIN_CLI_NO_WELCOME_BANNER: 1
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Always the default branch, so a manual run from another branch still updates main.
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Update the wrappers
+        id: update
+        run: |
+          before=$(sed -n 's/^kotlin_cli_version=//p' kotlin)
+          ./kotlin update < /dev/null
+          after=$(sed -n 's/^kotlin_cli_version=//p' kotlin)
+          if git diff --quiet -- kotlin kotlin.bat; then
+            echo "::notice::the Kotlin Toolchain is current at $before"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Kotlin Toolchain $before -> $after"
+            { echo "changed=true"; echo "before=$before"; echo "after=$after"; } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open the pull request
+        if: steps.update.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8
+        with:
+          add-paths: ${{ inputs.add-paths }}
+          branch: build/kotlin-toolchain-update
+          delete-branch: true
+          author: 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'
+          signoff: true
+          commit-message: ${{ format(inputs.title, steps.update.outputs.after) }}
+          title: ${{ format(inputs.title, steps.update.outputs.after) }}
+          body: |
+            `./kotlin update` moved the wrappers from ${{ steps.update.outputs.before }} to ${{ steps.update.outputs.after }}, version and checksum together.
+
+            ${{ inputs.review-notes }} This pull request is never merged automatically, and its checks start only when a person closes and reopens it.

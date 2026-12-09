@@ -17,6 +17,16 @@
     "labels": ["dependencies", "security"],
     "minimumReleaseAge": "0 days"
   },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Kotlin in settings.kotlin.version of every module.yaml, which sits outside any Gradle catalog. Repos on the Kotlin Toolchain get the compiler version tracked without a local manager.",
+      "managerFilePatterns": ["/(^|/)module\\.yaml$/"],
+      "matchStrings": ["kotlin:\\s*\\n\\s*version:\\s*(?<currentValue>\\S+)"],
+      "depNameTemplate": "org.jetbrains.kotlin:kotlin-stdlib",
+      "datasourceTemplate": "maven"
+    }
+  ],
   "packageRules": [
     {
       "description": "Baseline: automerge non-major updates. Every hold below overrides this rule, so it must stay first — packageRules apply in order and the last match wins. `pin` is deliberately absent: Renovate does not apply minimumReleaseAge to pin updates, so automerging one would land a version that never served the soak window.",
@@ -49,6 +59,13 @@
         "/^io\\.insert-koin\\.compiler\\.plugin/",
         "/^co\\.touchlab\\.skie/"
       ],
+      "automerge": false
+    },
+    {
+      "description": "HOLD: Kotlin in module.yaml joins the kotlin-toolchain group above, which only matches the Gradle manager, so a Toolchain repo's module.yaml pins and any catalog's kotlin and abi-tools move in one PR a human merges. A repo with no catalog gets a group of its own.",
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": ["org.jetbrains.kotlin:kotlin-stdlib"],
+      "groupName": "kotlin-toolchain",
       "automerge": false
     },
     {
