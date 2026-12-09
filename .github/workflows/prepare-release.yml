@@ -107,6 +107,10 @@ jobs:
             reason=$(cat "$RUNNER_TEMP/next.log")
             reason="${reason:-inferred from [Unreleased]}"
           fi
+          if [[ ! "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::'$V' is not a SemVer version"
+            exit 1
+          fi
           if git rev-parse --quiet --verify "refs/tags/v$V" >/dev/null; then
             echo "::error::v$V is already tagged"
             exit 1
@@ -142,6 +146,9 @@ jobs:
           token: ${{ steps.app.outputs.token || github.token }}
           branch: release/next
           delete-branch: true
+          # One identity for author, committer and sign-off, so DCO matches.
+          author: 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'
+          committer: 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'
           signoff: ${{ inputs.signoff }}
           commit-message: ${{ format(inputs.title, steps.next.outputs.version) }}
           title: ${{ format(inputs.title, steps.next.outputs.version) }}
