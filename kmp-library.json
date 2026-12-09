@@ -8,6 +8,16 @@
   "commitMessageTopic": "{{depName}}",
   "labels": ["dependencies"],
   "rebaseWhen": "conflicted",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Kotlin in settings.kotlin.version of a Kotlin Toolchain module.yaml or module template, which no built-in manager reads. It joins the kotlin-toolchain hold below with the catalog's Kotlin entries.",
+      "managerFilePatterns": ["/(^|/)module\\.yaml$/", "/(^|/)[^/]*\\.module-template\\.yaml$/"],
+      "matchStrings": ["kotlin:[ \\t]*\\r?\\n(?:[ \\t]*#.*\\r?\\n)*[ \\t]*version:[ \\t]*(?<currentValue>[^\\s#]+)"],
+      "depNameTemplate": "org.jetbrains.kotlin:kotlin-stdlib",
+      "datasourceTemplate": "maven"
+    }
+  ],
   "configMigration": true,
   "minimumReleaseAge": "3 days",
   "minimumReleaseAgeBehaviour": "timestamp-optional",
@@ -41,7 +51,7 @@
     {
       "description": "HOLD: the Kotlin-compiler-locked toolchain, in one human-reviewed PR. KSP, Mokkery, the Koin compiler plugin and SKIE each pin to a Kotlin compiler version and break when bumped out of lockstep. SKIE belongs here because its supported-Kotlin ceiling gates the whole toolchain: the two must land together, and as separate PRs one waits on the other with nothing linking them. The `[.:]` after kotlin excludes org.jetbrains.kotlinx, which is not compiler-locked.",
       "groupName": "kotlin-toolchain",
-      "matchManagers": ["gradle"],
+      "matchManagers": ["gradle", "custom.regex"],
       "matchPackageNames": [
         "/^org\\.jetbrains\\.kotlin[.:]/",
         "/^com\\.google\\.devtools\\.ksp/",
