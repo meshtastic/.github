@@ -28,7 +28,9 @@ inputs:
     description: The wasm artifact ids the release must stage, space-separated. Empty skips the gate.
     default: ""
   jvm-artifact:
-    description: The artifact whose POM on repo1 marks a published version, for upload.
+    description: >-
+      The artifact whose POM on repo1 marks a published version, for upload; comma-separated, one per module, when
+      several publish, and a version only some of them serve fails.
     default: ""
   dry-run:
     description: true for a dry run, which tags, publishes and releases nothing.

@@ -18,10 +18,11 @@
 #   release-checks.sh bundle-digest <zip>...
 #       Print the SHA-256 of every file in the bundles apart from signatures and checksums. Every publish re-signs, so
 #       this is what stays equal between the checked bundles and the ones uploaded.
-#   release-checks.sh uploaded <version> <jvm artifactId> [--repo1-only]
+#   release-checks.sh uploaded <version> <jvm artifactId>[,<jvm artifactId>...] [--repo1-only]
 #       Print true if this version was uploaded: its GitHub Release exists (made only after an upload, so it marks
 #       one still syncing to repo1), or repo1 serves the artifact's POM. Print false
-#       on a 404 from repo1 and fail on anything else. --repo1-only skips the Release, for a repo that makes its
+#       on a 404 from repo1 and fail on anything else. With several artifacts, one per module, all must agree: some
+#       public and some not fails, since a re-run would skip the missing ones. --repo1-only skips the Release, for a repo that makes its
 #       Release before uploading.
 #   release-checks.sh rehearse <signing key file> <zip>...
 #       Run ./kotlin publish mavenCentral against a local stand-in Portal, signed with the given throwaway key, and
@@ -200,7 +201,18 @@ uploaded() {
     echo true
     return
   fi
-  local url code
+  local a found=() missing=()
+  for a in ${artifact//,/ }; do
+    if [ "$(pom_served "$version" "$a")" = true ]; then found+=("$a"); else missing+=("$a"); fi
+  done
+  if [ ${#found[@]} -gt 0 ] && [ ${#missing[@]} -gt 0 ]; then
+    die "repo1 serves ${found[*]} $version but not ${missing[*]}: a module's deployment was dropped or failed. Publish it from the Central Portal if it is still VALIDATED, or ask Central support; a re-run cannot upload one module alone"
+  fi
+  [ ${#found[@]} -gt 0 ] && echo true || echo false
+}
+
+pom_served() {
+  local version="$1" artifact="$2" url code
   url="https://repo1.maven.org/maven2/$(group_path)/$artifact/$version/$artifact-$version.pom"
   for _ in 1 2 3 4 5; do
     code="$(curl -sS -o /dev/null -w '%{http_code}' "$url" || echo 000)"
