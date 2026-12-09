@@ -153,7 +153,7 @@ jobs:
           commit-message: ${{ format(inputs.title, steps.next.outputs.version) }}
           title: ${{ format(inputs.title, steps.next.outputs.version) }}
           body: |
-            Releases **${{ steps.next.outputs.version }}** (${{ steps.next.outputs.reason }}). Merging it starts the release workflow, which uploads to Maven Central, tags and makes the GitHub Release; then release the deployment in the [Central Portal](https://central.sonatype.com/publishing/deployments).
+            Releases **${{ steps.next.outputs.version }}** (${{ steps.next.outputs.reason }}). Merging it starts the release workflow, which runs every gate, publishes to Maven Central, then tags and makes the GitHub Release. Nothing published can be taken back, so read the section below.
 
             The section below is the GitHub Release body. To change the version, re-run Prepare release with `version` set.
 

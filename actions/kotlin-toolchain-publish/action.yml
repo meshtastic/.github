@@ -39,7 +39,7 @@ inputs:
       Portal. false for a repo that makes the Release first; then only repo1 counts.
     default: "true"
   force-upload:
-    description: true to upload even though the GitHub Release exists, after the deployment was dropped in the Portal.
+    description: true to upload even though the GitHub Release exists, after the deployment failed or was dropped in the Portal.
     default: "false"
   refused:
     description: For verdict, the refused output of check.
@@ -64,6 +64,9 @@ outputs:
   deployment:
     description: From upload, the Central Portal deployments it made, space-separated.
     value: ${{ steps.upload.outputs.deployment }}
+  published:
+    description: From upload, true when Central published the deployments (publishingMode auto).
+    value: ${{ steps.upload.outputs.published }}
 
 runs:
   using: composite
@@ -159,8 +162,8 @@ runs:
         set -euo pipefail
         : "${V:?version is required}" "${JVM_ARTIFACT:?jvm-artifact is required}"
         read -r -a bundles <<<"${KOTLIN_TOOLCHAIN_PUBLISH_BUNDLES:?run the check phase first}"
-        # Sonatype rejects a re-upload. With publishingMode manual an upload stays a 404 on repo1 until released in
-        # the Portal, so the GitHub Release, made only after an upload, marks one waiting there.
+        # Sonatype rejects a re-upload. An upload is a 404 on repo1 while it waits in the Portal (publishingMode
+        # manual) or syncs (auto, 10 to 30 minutes), so the GitHub Release, made only after an upload, marks it.
         mode=""
         [ "$RELEASE_MARKER" = true ] || mode=--repo1-only
         if [ "$FORCE_UPLOAD" = true ]; then uploaded=false; else uploaded=$(bash "$RC" uploaded "$V" "$JVM_ARTIFACT" $mode); fi
@@ -174,19 +177,31 @@ runs:
         id=$(bash "$RC" deployment-id "$RUNNER_TEMP/publish.log" | tr '\n' ' ')
         id="${id% }"
         echo "deployment=$id" >> "$GITHUB_OUTPUT"
-        echo "Release deployment(s) \`$id\` at https://central.sonatype.com/publishing/deployments once this workflow is green." >> "$GITHUB_STEP_SUMMARY"
-        # publishingMode is manual: nothing is public until someone releases it in the Portal.
-        echo "::notice title=Waiting in the Central Portal::release deployment(s) $id at https://central.sonatype.com/publishing/deployments"
+        # publishingMode auto waits until Central has published the deployment; manual leaves it in the Portal.
+        if grep -q '^Deployment .* published!' "$RUNNER_TEMP/publish.log"; then
+          echo "published=true" >> "$GITHUB_OUTPUT"
+          echo "Published deployment(s) \`$id\` to Maven Central; repo1 serves $V within about 30 minutes." >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "Release deployment(s) \`$id\` at https://central.sonatype.com/publishing/deployments once this workflow is green." >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Waiting in the Central Portal::release deployment(s) $id at https://central.sonatype.com/publishing/deployments"
+        fi
         bash "$RC" bundle-digest "${bundles[@]}" | diff "$RUNNER_TEMP/bundle.sha256" - ||
-          { echo "::error::deployment(s) $id are not the checked bundles; drop them in the Central Portal"; exit 1; }
+          { echo "::error::deployment(s) $id are not the checked bundles; drop them in the Central Portal unless already published"; exit 1; }
 
-    # Without the GitHub Release a re-run uploads again, so a waiting deployment has to go first.
+    # Without the GitHub Release a re-run uploads again, so a waiting deployment has to go first. A published one
+    # cannot go: a re-run once repo1 serves it skips the upload and finishes the tag and the Release.
     - name: Name the deployment a re-run would duplicate
       if: failure() && inputs.phase == 'upload' && steps.upload.outputs.deployment != ''
       shell: bash
       env:
         ID: ${{ steps.upload.outputs.deployment }}
-      run: echo "::error::deployment(s) $ID were uploaded but the release did not finish; drop them at https://central.sonatype.com/publishing/deployments before re-running"
+        PUBLISHED: ${{ steps.upload.outputs.published }}
+      run: |
+        if [ "$PUBLISHED" = true ]; then
+          echo "::error::deployment(s) $ID are published but the release did not finish; re-run once repo1 serves the version, which skips the upload"
+        else
+          echo "::error::deployment(s) $ID were uploaded but the release did not finish; drop them at https://central.sonatype.com/publishing/deployments before re-running"
+        fi
 
     - name: Dry-run verdict
       if: inputs.phase == 'verdict'

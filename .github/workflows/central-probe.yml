@@ -1,8 +1,8 @@
 name: Maven Central probe
 
-# Reusable: fails when a recent GitHub Release is still not on repo1.maven.org. With
-# publishingMode manual the release workflow only uploads; the version goes public when someone releases the
-# deployment in the Central Portal, and this catches the click that never happened. The caller owns the schedule.
+# Reusable: fails when a recent GitHub Release is still not on repo1.maven.org, which means its deployment failed,
+# never synced or, with publishingMode manual, was never released in the Central Portal. The caller owns the
+# schedule.
 #
 #   on:
 #     schedule: [{ cron: '17 15 * * *' }]
@@ -24,7 +24,7 @@ on:
         type: string
         default: org/meshtastic
       grace-hours:
-        description: How long after its GitHub Release a version may still be waiting in the Portal.
+        description: How long after its GitHub Release a version may still be missing from repo1.
         type: number
         default: 6
       window-days:
@@ -69,7 +69,7 @@ jobs:
                 if [ "$age" -lt "$GRACE_HOURS" ]; then
                   echo "wait $v released ${age}h ago, inside the ${GRACE_HOURS}h grace"
                 else
-                  echo "::error::$v has had a GitHub Release for ${age}h but repo1 does not serve it; release its deployment in the Central Portal, or re-upload with force_upload if it was dropped"
+                  echo "::error::$v has had a GitHub Release for ${age}h but repo1 does not serve it; check its deployment in the Central Portal, and re-upload with force_upload if it failed or was dropped"
                   waiting+=("$v")
                 fi
                 ;;
@@ -78,5 +78,5 @@ jobs:
           done < <(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 20 \
             --json tagName,publishedAt --jq '.[] | [.tagName, .publishedAt] | @tsv')
           [ ${#waiting[@]} -gt 0 ] || exit 0
-          echo "Waiting in the [Central Portal](https://central.sonatype.com/publishing/deployments), not on Maven Central: ${waiting[*]}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Not on Maven Central, see the [Central Portal](https://central.sonatype.com/publishing/deployments): ${waiting[*]}" >> "$GITHUB_STEP_SUMMARY"
           exit 1
