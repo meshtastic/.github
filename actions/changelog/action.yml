@@ -1,0 +1,37 @@
+name: Changelog
+description: >-
+  Checks a repo's changelog tooling against the shared one: the repo's copy of changelog.sh must equal this action's,
+  and any changelog.d fragments must be valid. Sets CHANGELOG_SH to this action's changelog.sh for later steps, which
+  cut a CHANGELOG.md, fold fragments into it and read a version's section as release notes without re-rendering the
+  file. The script's header documents each command.
+
+inputs:
+  copy:
+    description: The repo's copy of changelog.sh, which must equal this action's. Empty skips the comparison.
+    default: scripts/changelog.sh
+  check:
+    description: Validate the changelog.d fragments, if the repo has any.
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Check the changelog tooling
+      shell: bash
+      env:
+        SHARED: ${{ github.action_path }}/changelog.sh
+        COPY: ${{ inputs.copy }}
+        CHECK: ${{ inputs.check }}
+      run: |
+        chmod +x "$SHARED"
+        echo "CHANGELOG_SH=$SHARED" >> "$GITHUB_ENV"
+        if [ -n "$COPY" ]; then
+          if ! diff -u "$COPY" "$SHARED"; then
+            echo "::error file=$COPY::$COPY differs from the shared changelog.sh; copy it from the pinned meshtastic/.github actions/changelog"
+            exit 1
+          fi
+          echo "ok   $COPY equals the shared changelog.sh"
+        fi
+        if [ "$CHECK" = true ]; then
+          CHANGELOG="$GITHUB_WORKSPACE/CHANGELOG.md" CHANGELOG_DIR="$GITHUB_WORKSPACE/changelog.d" "$SHARED" check
+        fi
