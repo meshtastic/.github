@@ -3,7 +3,7 @@ description: >-
   Checks a repo's changelog tooling against the shared one: the repo's copy of changelog.sh must equal this action's,
   and any changelog.d fragments must be valid. Sets CHANGELOG_SH to this action's changelog.sh for later steps, which
   cut a CHANGELOG.md, fold fragments into it and read a version's section as release notes without re-rendering the
-  file. The script's header documents each command.
+  file, or write fragments from merged PR titles when a release has none. The script's header documents each command.
 
 inputs:
   copy:
@@ -12,6 +12,12 @@ inputs:
   check:
     description: Validate the changelog.d fragments, if the repo has any.
     default: "true"
+  changelog:
+    description: The CHANGELOG.md the fragments fold into, relative to the workspace.
+    default: CHANGELOG.md
+  fragments:
+    description: The fragment directory, relative to the workspace.
+    default: changelog.d
 
 runs:
   using: composite
@@ -22,6 +28,8 @@ runs:
         SHARED: ${{ github.action_path }}/changelog.sh
         COPY: ${{ inputs.copy }}
         CHECK: ${{ inputs.check }}
+        CHANGELOG_FILE: ${{ inputs.changelog }}
+        FRAGMENTS: ${{ inputs.fragments }}
       run: |
         chmod +x "$SHARED"
         echo "CHANGELOG_SH=$SHARED" >> "$GITHUB_ENV"
@@ -33,5 +41,5 @@ runs:
           echo "ok   $COPY equals the shared changelog.sh"
         fi
         if [ "$CHECK" = true ]; then
-          CHANGELOG="$GITHUB_WORKSPACE/CHANGELOG.md" CHANGELOG_DIR="$GITHUB_WORKSPACE/changelog.d" "$SHARED" check
+          CHANGELOG="$GITHUB_WORKSPACE/$CHANGELOG_FILE" CHANGELOG_DIR="$GITHUB_WORKSPACE/$FRAGMENTS" "$SHARED" check
         fi

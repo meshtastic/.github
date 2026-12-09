@@ -6,6 +6,11 @@
 #   scripts/changelog.sh check                    validate fragment names and content
 #   scripts/changelog.sh cut <version> [<date>]   fold, then move [Unreleased] under a new "## [<version>] - <date>" heading
 #   scripts/changelog.sh notes <version>          print that section's body verbatim (the release notes)
+#   scripts/changelog.sh from-prs <ref> [<path>...]
+#       write a fragment for each PR merged since <ref> that changed <path> (default: everything), from its
+#       title: a Conventional feat is added, fix fixed, a ! or a "breaking" label breaking, anything else
+#       changed. A PR that already has a <number>.<section>.md fragment is skipped. Needs gh and a checkout
+#       with history back to <ref>; GITHUB_REPOSITORY names the repo when gh cannot infer it.
 #
 # Every other line of the file is left byte-for-byte as it was. CHANGELOG defaults to the
 # CHANGELOG.md beside this script's parent directory, CHANGELOG_DIR to changelog.d beside it.
@@ -17,7 +22,7 @@ die() {
 }
 
 usage() {
-  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -34,6 +39,7 @@ cmd="$1"
 version=""
 case "$cmd" in
   fold | preview | check) [ $# -eq 1 ] || usage ;;
+  from-prs) [ $# -ge 2 ] || usage ;;
   cut | notes)
     [ $# -ge 2 ] || usage
     version="${2#v}"
@@ -132,6 +138,49 @@ scan_fragments() {
     frag_sections+=("$sec")
   done < <(LC_ALL=C find "$fragdir" -maxdepth 1 -type f | LC_ALL=C sort)
   return "$bad"
+}
+
+# One fragment per PR merged since $1 that changed the paths after it, from the PR's title.
+from_prs() {
+  local base="$1" commit subject number title labels sec text written=0
+  shift
+  git rev-parse --quiet --verify "$base^{commit}" >/dev/null || die "'$base' is not a commit in this checkout"
+  mkdir -p "$fragdir"
+  local -a repo=()
+  [ -z "${GITHUB_REPOSITORY:-}" ] || repo=(--repo "$GITHUB_REPOSITORY")
+  while IFS=$'\t' read -r commit subject; do
+    # A merge commit counts when it changed the paths against the branch it merged into.
+    git diff --quiet "$commit^1" "$commit" -- "$@" 2>/dev/null && continue
+    number=""
+    if [[ "$subject" =~ ^Merge\ pull\ request\ \#([0-9]+) ]] || [[ "$subject" =~ \(\#([0-9]+)\)$ ]]; then
+      number="${BASH_REMATCH[1]}"
+    fi
+    [ -n "$number" ] || continue
+    local existing
+    existing="$(find "$fragdir" -maxdepth 1 -name "$number.*.md" | head -1)"
+    [ -z "$existing" ] || continue
+    title="" labels=""
+    if read -r title < <(gh pr view "$number" "${repo[@]}" --json title --jq .title 2>/dev/null); then
+      labels="$(gh pr view "$number" "${repo[@]}" --json labels --jq '[.labels[].name] | join(" ")' 2>/dev/null || true)"
+    else
+      title="${subject% (#"$number")}"
+    fi
+    sec=changed
+    text="$title"
+    if [[ "$title" =~ ^([A-Za-z]+)(\([^\)]*\))?(!)?:\ +(.*)$ ]]; then
+      text="${BASH_REMATCH[4]}"
+      case "$(tr '[:upper:]' '[:lower:]' <<<"${BASH_REMATCH[1]}")" in
+        feat) sec=added ;;
+        fix) sec=fixed ;;
+      esac
+      [ -z "${BASH_REMATCH[3]}" ] || sec=breaking
+    fi
+    [[ " $(tr '[:upper:]' '[:lower:]' <<<"$labels") " != *" breaking "* ]] || sec=breaking
+    text="$(tr '[:lower:]' '[:upper:]' <<<"${text:0:1}")${text:1}"
+    printf -- '- %s (#%s)\n' "$text" "$number" >"$fragdir/$number.$sec.md"
+    written=$((written + 1))
+  done < <(git log --first-parent --reverse --format='%H%x09%s' "$base..HEAD")
+  echo "wrote $written changelog fragment(s) from PR titles"
 }
 
 # Write the folded changelog to $1. Needs scan_fragments to have succeeded with fragments present.
@@ -240,6 +289,10 @@ case "$cmd" in
 
   fold)
     fold
+    ;;
+
+  from-prs)
+    from_prs "${@:2}"
     ;;
 
   cut)
