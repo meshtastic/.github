@@ -19,6 +19,8 @@ The Kotlin Toolchain libraries (kzstd, kp1812, TAKPacket-SDK, the protobufs KMP 
 | --- | --- |
 | `actions/kotlin-toolchain-setup` | Restores the Toolchain and Kotlin/Native caches. |
 | `actions/kotlin-toolchain-test` | Runs `./kotlin test`, annotates failures and writes a job summary. |
+| `actions/kotlin-toolchain-abi` | Compiles only the jars and klibs `./kotlin check abi` reads, then runs the check, so the macOS job needs no `./kotlin build` first. |
+| `actions/ci-scope` | Decides whether the macOS and Windows jobs run: a pull request skips them when it changes only files they never read, a push to the default branch when they already passed on that commit. |
 | `actions/changelog` | Checks the repo's `scripts/changelog.sh` equals the shared copy and validates `changelog.d` fragments; exports `CHANGELOG_SH`. |
 | `actions/kotlin-toolchain-release` | Exports `RELEASE_CHECKS`, the release gates: green CI on the commit, no `-SNAPSHOT` dependency, wasm ids, Central bundle contents. |
 | `actions/kotlin-toolchain-publish` | Stages and checks a release, uploads it with `publishingMode: manual`, compares the upload with the checked bundle and publishes through the Portal API. A dry run rehearses against a local stand-in Portal. |
