@@ -15,7 +15,7 @@ all=$(./kotlin show tasks)
 tasks=()
 while IFS= read -r task; do
   tasks+=("$task")
-done < <(grep -oE "^task :($names):(jarJvm|jarAndroidDebug|compile(Js|Wasm[A-Za-z]+|(Ios|Macos|Tvos|Watchos|Linux|Mingw|AndroidNative)[A-Za-z0-9]*Debug)) " <<<"$all" |
+done < <(grep -oE "^task :($names):(jarJvm|jarAndroidDebug|compile(Js|WasmJs|WasmWasi|(Ios|Macos|Tvos|Watchos|Linux|Mingw|AndroidNative)[A-Za-z0-9]*Debug)) " <<<"$all" |
   sed -e 's/^task //' -e 's/ $//' | grep -v 'TestDebug$' | sort -u)
 
 list=$(printf '%s\n' "${tasks[@]:-}")
