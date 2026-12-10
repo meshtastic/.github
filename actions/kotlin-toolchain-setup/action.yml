@@ -44,11 +44,12 @@ runs:
         SUFFIX: ${{ inputs.key-suffix }}
         SAVE: ${{ inputs.save }}
       run: |
-        # The Toolchain needs a native absolute path; on Windows, Git Bash's $HOME is /c/Users/....
+        # The ./kotlin wrapper reads the bootstrap dir in Bash, where GNU tar takes C:/... for a remote host, so it
+        # keeps Git Bash's /c/Users/... form. The Toolchain JVM reads the shared dir and needs a native path.
         home=$HOME
         if [ "$RUNNER_OS" = Windows ]; then home=$(cygpath -m "$HOME"); fi
         {
-          echo "KOTLIN_CLI_BOOTSTRAP_CACHE_DIR=$home/kotlin-cache/cli"
+          echo "KOTLIN_CLI_BOOTSTRAP_CACHE_DIR=$HOME/kotlin-cache/cli"
           echo "KOTLIN_SHARED_CACHE_DIR=$home/kotlin-cache/shared"
           echo "KOTLIN_CLI_NO_WELCOME_BANNER=1"
         } >> "$GITHUB_ENV"
