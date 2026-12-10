@@ -1,0 +1,37 @@
+name: Kotlin Toolchain API check
+description: >-
+  Compiles the jars and klibs `./kotlin check abi` reads, for the modules named, and runs the check. It replaces a
+  `./kotlin build` before the check, which also links every native test binary and framework. Run it on macOS, where
+  the Apple targets compile, after kotlin-toolchain-setup.
+
+inputs:
+  modules:
+    description: Modules to check, separated by spaces.
+    required: true
+  working-directory:
+    description: Directory holding the ./kotlin wrapper, relative to the workspace.
+    default: .
+
+runs:
+  using: composite
+  steps:
+    - name: Compile every target's jars and klibs
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        MODULES: ${{ inputs.modules }}
+        COMPILE: ${{ github.action_path }}/compile.sh
+      run: |
+        read -ra modules <<<"$MODULES"
+        "$COMPILE" "${modules[@]}"
+
+    - name: API check
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        MODULES: ${{ inputs.modules }}
+      run: |
+        read -ra modules <<<"$MODULES"
+        args=()
+        for module in "${modules[@]}"; do args+=(-m "$module"); done
+        ./kotlin check abi "${args[@]}"

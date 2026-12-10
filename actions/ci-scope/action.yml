@@ -1,0 +1,44 @@
+name: CI scope
+description: >-
+  Decides whether a workflow's scarce-runner jobs (macOS, Windows) need to run for this event, and sets the run output
+  to true or false. A pull request skips them when it changes only files they never read, because the merge queue
+  tests the commit that lands; a push to the default branch skips them when they already passed on that commit.
+  scope.sh has the rules. Run it after actions/checkout, in a job with `checks: read` when checks is set, and gate the
+  jobs on `needs.<job>.outputs.<name> != 'false'` so a failed scope job runs them.
+
+inputs:
+  checks:
+    description: >-
+      Names of the gated jobs, one per line, as they appear as check runs. A push to the default branch skips the jobs
+      only when each has a passed run on the commit. Empty means a push always runs them.
+    default: ""
+  inert:
+    description: Extended regex of the changed paths the gated jobs never read.
+    default: '^(docs/|changelog\.d/|\.github/|\.claude/|([^/]+/)*[^/]+\.md$|LICENSE$|\.gitignore$)'
+  gating:
+    description: Extended regex of the changed paths that always run the jobs, checked before inert.
+    default: '^(\.github/workflows/ci\.yml$|\.github/actions/)'
+
+outputs:
+  run:
+    description: false when the gated jobs can be skipped, true otherwise.
+    value: ${{ steps.scope.outputs.run }}
+
+runs:
+  using: composite
+  steps:
+    - name: Decide
+      id: scope
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        GH_TOKEN: ${{ github.token }}
+        CHECKS: ${{ inputs.checks }}
+        INERT: ${{ inputs.inert }}
+        GATING: ${{ inputs.gating }}
+        SCOPE: ${{ github.action_path }}/scope.sh
+      run: |
+        if [ -n "$BASE" ]; then git fetch --quiet --depth=1 origin "$BASE" || true; fi
+        "$SCOPE" "$EVENT" "$GITHUB_REF" "${DEFAULT_BRANCH:-main}" "$BASE" >> "$GITHUB_OUTPUT"
