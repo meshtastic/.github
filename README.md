@@ -5,14 +5,29 @@
 [![Fiscal Contributors](https://opencollective.com/meshtastic/tiers/badge.svg?label=Fiscal%20Contributors&color=deeppink)](https://opencollective.com/meshtastic/)
 [![Vercel](https://img.shields.io/static/v1?label=Powered%20by&message=Vercel&style=flat&logo=vercel&color=000000)](https://vercel.com?utm_source=meshtastic&utm_campaign=oss)
 
-## Overview
+This repository holds the defaults GitHub applies across the Meshtastic organization, and a shared Renovate preset.
 
-Meshtastic® is a project that lets you use inexpensive LoRa radios as a long range off-grid communicator for areas without reliable cellular service. These radios are great for hiking, skiing, paragliding - essentially any hobby where you don't have reliable internet access. Each member of the mesh can send and view text messages and enable optional GPS based location features.
+| Path | What it does |
+| --- | --- |
+| `kmp-library.json` | The Renovate preset for the Kotlin Multiplatform libraries |
+| `profile/README.md` | The organization's [GitHub profile page](https://github.com/meshtastic) |
+| `SECURITY.md` | The security policy for any Meshtastic repository that doesn't define its own |
 
-The radios automatically create a mesh to forward packets as needed, so everyone in the group can receive messages from even the furthest member. The radios will optionally work with your phone, but no phone is required.
+## Renovate preset
 
-## Shared configuration for the Kotlin libraries
+A repository opts in to the `kmp-library` preset with:
 
-`kmp-library.json` is the Renovate preset for the published Kotlin Multiplatform libraries: `"extends": ["local>meshtastic/.github:kmp-library"]`.
+```json
+{
+  "extends": ["local>meshtastic/.github:kmp-library"]
+}
+```
 
-Their CI actions, reusable workflows and `changelog.sh` live in [meshtastic/kmp-toolchain](https://github.com/meshtastic/kmp-toolchain#shared-ci).
+The preset's `description` fields explain each policy it sets. It's named rather than `default.json`, because Renovate
+applies a default preset in this repository to every repository in the organization.
+
+## Shared CI for the Kotlin libraries
+
+The CI actions, reusable workflows, and `changelog.sh` the Kotlin libraries share live in
+[meshtastic/kmp-toolchain](https://github.com/meshtastic/kmp-toolchain#shared-ci). Pins to earlier commits of this
+repository keep resolving.
