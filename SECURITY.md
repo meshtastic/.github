@@ -1,7 +1,9 @@
-# Security Policy
+# Security policy
 
-This policy applies to all repositories in the Meshtastic github organization, in case there's no specific policy defined.
+This policy applies to every repository in the Meshtastic GitHub organization that doesn't define its own.
 
-## Reporting a Vulnerability
+## Reporting a vulnerability
 
-We support the private reporting of potential security vulnerabilities. Please go to the Security tab to file a report with a description of the potential vulnerability and reproduction scripts (preferred) or steps, and our developers will review.
+Report a potential vulnerability privately. In the affected repository's **Security** tab, select
+**Report a vulnerability**. Describe the vulnerability and include a script or the steps that reproduce it; a script
+is preferred. Meshtastic developers review every report.
