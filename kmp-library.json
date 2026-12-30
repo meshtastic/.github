@@ -29,18 +29,7 @@
   },
   "packageRules": [
     {
-      "description": "Maven Central answers Mend's hosted Renovate with 429, so look Central packages up on Google's mirror of it. The mirror dates a release up to about a day later than Central, which only lengthens the soak. Remove this rule once Mend's own proxy is on (renovatebot/renovate discussion 48599).",
-      "matchDatasources": ["maven"],
-      "registryUrls": ["https://maven-central.storage-download.googleapis.com/maven2/"]
-    },
-    {
-      "description": "These resolve only from Google's Maven repository, which the Kotlin Toolchain's own settings name and Renovate does not read. Overrides the rule above, so keep it after.",
-      "matchDatasources": ["maven"],
-      "matchPackageNames": ["/^androidx\\./", "/^com\\.android\\./", "/^com\\.google\\.(android\\.gms|ar|firebase|mlkit):/"],
-      "registryUrls": ["https://dl.google.com/android/maven2/"]
-    },
-    {
-      "description": "Baseline: automerge non-major updates. Every hold below overrides this rule, so it must stay above them — packageRules apply in order and the last match wins. `pin` is deliberately absent: Renovate does not apply minimumReleaseAge to pin updates, so automerging one would land a version that never served the soak window.",
+      "description": "Baseline: automerge non-major updates. Every hold below overrides this rule, so it must stay first — packageRules apply in order and the last match wins. `pin` is deliberately absent: Renovate does not apply minimumReleaseAge to pin updates, so automerging one would land a version that never served the soak window.",
       "matchUpdateTypes": ["minor", "patch", "digest"],
       "automerge": true
     },
